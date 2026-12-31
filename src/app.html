@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Мой IBKR простыми словами</title>
+<style>
+/*STYLE*/
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><h1>Мой IBKR простыми словами</h1><p class="lock">Работает без интернета. Отчёт никуда не отправляется.</p></div>
+  <div class="actions"><button id="pick" class="primary">Открыть PDF</button><input id="file" type="file" accept="application/pdf,.pdf" hidden></div>
+</header>
+<main id="main">
+  <section id="welcome">
+    <button id="drop" class="drop"><strong>Перетащи сюда PDF из Interactive Brokers</strong><span>или нажми и выбери файл</span></button>
+    <p class="center"><button id="demo" class="link">Посмотреть на вымышленном примере</button></p>
+    <div id="error" role="alert"></div>
+    <div class="cols">
+      <section><h2>Какой файл нужен</h2>
+        <ol>
+          <li>Зайди на сайт IBKR (Client Portal) с компьютера.</li>
+          <li>Открой <b>Performance &amp; Reports → Statements</b>.</li>
+          <li>Выбери <b>Activity Statement</b>.</li>
+          <li>Период: <b>Annual</b> для прошлого года. Чтобы увидеть текущий год, выбери <b>Year to Date</b> или <b>Custom Date Range</b>.</li>
+          <li>Язык: <b>English</b>. Формат: <b>PDF</b>. Скачай файл.</li>
+        </ol></section>
+      <section><h2>Что ты увидишь</h2>
+        <ul>
+          <li>Сколько внесено, сколько заработано и сколько потеряно.</li>
+          <li>Какие бумаги помогли, а какие подвели.</li>
+          <li>Сколько прибыли ещё можно зафиксировать в рамках лимита без налога.</li>
+          <li>Что купить и что продать, чтобы вернуться к своим процентам.</li>
+        </ul></section>
+    </div>
+  </section>
+  <section id="report" hidden></section>
+</main>
+<div id="tip" role="tooltip" hidden></div>
+<script type="module">
+/*SCRIPT*/
+</script>
+</body>
+</html>

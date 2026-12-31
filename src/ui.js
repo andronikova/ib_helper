@@ -1,0 +1,362 @@
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
+import * as pdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
+import { readPdf } from './pdf.js';
+import { parseStatement } from './parse.js';
+import { summarize, holdings, gainOnSale, hasLots, planHarvest, rebalance } from './calc.js';
+import DEMO from 'demo-pdf';
+
+globalThis.pdfjsWorker = pdfWorker; // разбор идёт в этой же странице, отдельный файл не нужен
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// ---------- числа и слова ----------
+let base = 'EUR';
+const cur = (v, c = base, d = 0) => {
+  try { return new Intl.NumberFormat('ru-RU', { style: 'currency', currency: c, currencyDisplay: 'narrowSymbol', minimumFractionDigits: d, maximumFractionDigits: d }).format(Math.abs(v) < 0.5 * 10 ** -d ? 0 : v); }
+  catch { return `${v.toFixed(d)} ${c}`; }
+};
+const signed = (v, c = base, d = 0) => (v >= 0.5 * 10 ** -d ? '+' : '') + cur(v, c, d);
+const num = (v, d = 4) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: d }).format(v);
+const pct = (v, d = 1) => `${num(v, d)}%`;
+const day = (s) => (s ? new Date(s + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).replace(/\s*г\.$/, '') : '');
+const val = (el) => { const n = parseFloat(String(el?.value ?? '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+
+// ---------- настройки: только проценты и лимит, на этом компьютере ----------
+const KEY = 'ib_helper_settings';
+let settings = {};
+try { settings = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* хранилище недоступно, живём без него */ }
+const save = () => { if (state.demo) return; try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* не страшно */ } };
+
+const state = { r: null, s: null, hs: [], demo: false, tab: 'sum' };
+
+// ---------- открыть файл ----------
+const OTHER = {
+  '1042s': ['Это форма 1042-S', 'Её IBKR делает для налоговой США. В ней указано, сколько дохода пришло из США (обычно это дивиденды) и сколько налога там уже удержали. Она пригодится, если в своей стране ты захочешь зачесть этот налог. Прибыли от продажи акций и состава портфеля в ней нет.'],
+  1099: ['Это форма 1099', 'Это налоговая форма для налогоплательщиков США: дивиденды, проценты и продажи за год. Состава портфеля в ней нет.'],
+  'dividend-report': ['Это Dividend Report', 'Это список всех дивидендов за год: кто заплатил, сколько и какой налог удержали. Он пригодится для декларации. Те же дивиденды есть в Activity Statement, вместе со всем остальным.'],
+  w8ben: ['Это форма W-8BEN', 'В ней ты подтверждаешь, что не являешься налогоплательщиком США. Благодаря ей с дивидендов США могут удерживать меньше налога. Цифр по портфелю в ней нет.'],
+  'trade-confirmation': ['Это подтверждение сделок', 'Здесь только отдельные покупки и продажи. Общей картины по счёту в этом файле нет.'],
+  'portfolio-analyst': ['Это отчёт PortfolioAnalyst', 'Он показывает доходность в графиках, но в нём нет точных сумм, которые нужны для расчётов.'],
+  'other-language': ['Отчёт не на английском', 'Пока я умею читать только английскую версию. При скачивании выбери язык English.'],
+  scan: ['В этом PDF нет текста', 'Похоже, это скан или фотография. Нужен файл, скачанный прямо с сайта IBKR.'],
+  unknown: ['Не узнаю этот файл', 'Он не похож на отчёт Activity Statement из Interactive Brokers.'],
+};
+function fail(title, text, needsStatement = true) {
+  $('#report').hidden = true; $('#welcome').hidden = false;
+  $('#error').innerHTML = `<div class="note bad"><b>${esc(title)}.</b> ${esc(text)}${needsStatement ? '<br>Для разбора нужен <b>Activity Statement</b>. Как его скачать, написано ниже.' : ''}</div>`;
+  $('#error').scrollIntoView({ block: 'nearest' });
+}
+async function open(bytes, demo = false) {
+  $('#error').innerHTML = '<p class="center">Читаю файл…</p>';
+  try {
+    const pages = await readPdf(pdfjs, bytes, (update, reason) => {
+      const p = prompt(reason === 2 ? 'Пароль не подошёл. Попробуй ещё раз:' : 'Файл защищён паролем. Введи пароль:');
+      if (p === null) throw new Error('password');
+      update(p);
+    });
+    const r = parseStatement(pages);
+    if (r.kind !== 'activity') return fail(...OTHER[r.kind]);
+    if (r.nav.end === null && !r.positions.length) return fail('Не получилось прочитать отчёт', 'Файл похож на Activity Statement, но в нём не нашлись ни стоимость счёта, ни бумаги.');
+    base = r.base;
+    Object.assign(state, { r, s: summarize(r), hs: holdings(r), demo, tab: 'sum' });
+    $('#error').innerHTML = ''; $('#welcome').hidden = true;
+    render(); scrollTo(0, 0);
+  } catch (e) {
+    console.error(e);
+    fail('Не получилось открыть файл', 'Возможно, он повреждён, защищён паролем или это не PDF. Попробуй скачать его ещё раз.', false);
+  }
+}
+const load = async (f) => f && open(new Uint8Array(await f.arrayBuffer()));
+$('#pick').onclick = $('#drop').onclick = () => $('#file').click();
+$('#file').onchange = (e) => { load(e.target.files[0]); e.target.value = ''; };
+$('#demo').onclick = () => open(DEMO.slice(), true);
+addEventListener('dragover', (e) => { e.preventDefault(); $('#drop').classList.add('over'); });
+addEventListener('dragleave', () => $('#drop').classList.remove('over'));
+addEventListener('drop', (e) => { e.preventDefault(); $('#drop').classList.remove('over'); load(e.dataTransfer.files[0]); });
+
+// ---------- подсказки ----------
+const tip = $('#tip');
+const showTip = (e) => {
+  const el = e.target.closest?.('[data-tip]');
+  if (!el) { tip.hidden = true; return; }
+  tip.textContent = el.dataset.tip; tip.hidden = false;
+  const b = el.getBoundingClientRect(), x = e.clientX || b.left + b.width / 2, y = e.clientY || b.bottom;
+  tip.style.left = `${Math.max(8, Math.min(x + 12, innerWidth - tip.offsetWidth - 8))}px`;
+  tip.style.top = `${y + 18 + tip.offsetHeight > innerHeight ? y - tip.offsetHeight - 10 : y + 18}px`;
+};
+addEventListener('mousemove', showTip); addEventListener('focusin', showTip); addEventListener('scroll', () => { tip.hidden = true; }, true);
+
+// ---------- каркас ----------
+const TABS = { sum: 'Итоги', pos: 'Мои бумаги', div: 'Дивиденды и расходы', tax: 'Зафиксировать прибыль', reb: 'Ребалансировка', dict: 'Словарик' };
+const VIEWS = { sum: viewSum, pos: viewPos, div: viewDiv, tax: viewTax, reb: viewReb, dict: viewDict };
+function render() {
+  const { r, demo } = state, el = $('#report');
+  el.hidden = false;
+  const bad = r.checks.filter((c) => !c.ok), noRate = [...new Set(state.hs.filter((h) => h.rate === null).map((h) => h.currency))];
+  const checked = r.checks.length > 0 && !bad.length;
+  el.innerHTML = `
+    ${demo ? '<p class="note">Это вымышленный пример. Чтобы увидеть свои цифры, нажми «Открыть PDF».</p>' : ''}
+    <p class="muted" style="margin:0">Отчёт: ${day(r.period.from)}${r.period.to !== r.period.from ? ` – ${day(r.period.to)}` : ''}. Все суммы в ${esc(base)}, если не указано другое.</p>
+    ${bad.length ? `<div class="note bad"><b>Часть цифр может быть прочитана неверно.</b> Они не сошлись с итогами в самом отчёте. Не принимай по ним решений, сверься с PDF.${checksTable()}</div>`
+    : checked ? `<details class="small"><summary>Проверено: цифры сошлись с итогами в отчёте</summary>${checksTable()}</details>`
+      : '<div class="note bad">В отчёте не нашлось итогов для сверки. Проверь цифры по PDF.</div>'}
+    ${[...r.warnings, ...noRate.map((c) => `Не нашёлся курс ${c}. Бумаги в этой валюте не попали в расчёты.`)].map((w) => `<p class="note">${esc(w)}</p>`).join('')}
+    <div role="tablist" aria-label="Разделы">${Object.entries(TABS).map(([k, t]) => `<button role="tab" id="t-${k}" data-tab="${k}" aria-controls="view">${t}</button>`).join('')}</div>
+    <div id="view" role="tabpanel"></div>`;
+  $$('[data-tab]').forEach((b) => { b.onclick = () => go(b.dataset.tab); });
+  $('[role=tablist]').onkeydown = (e) => {
+    const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return;
+    const k = Object.keys(TABS); go(k[(k.indexOf(state.tab) + d + k.length) % k.length]); $(`#t-${state.tab}`).focus();
+  };
+  go(state.tab);
+}
+function go(tab) {
+  state.tab = tab;
+  $$('[data-tab]').forEach((b) => { const on = b.dataset.tab === tab; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
+  $('#view').setAttribute('aria-labelledby', `t-${tab}`);
+  $('#view').oninput = null;
+  VIEWS[tab]($('#view'));
+}
+const checksTable = () => `<div class="scroll"><table><tr><th>Что сверяли</th><th>Прочитано здесь</th><th>Итог в отчёте</th><th></th></tr>${state.r.checks.map((c) => `<tr><td>${esc(c.name)}</td><td>${num(c.mine, 2)}</td><td>${num(c.theirs, 2)}</td><td>${c.ok ? 'сошлось' : 'не сошлось'}</td></tr>`).join('')}</table></div>`;
+
+function bars(rows) {
+  const max = Math.max(0, ...rows.map((r) => r.v)), min = Math.min(0, ...rows.map((r) => r.v)), span = max - min || 1;
+  const zero = (-min / span) * 100;
+  return rows.map((r) => {
+    const w = (Math.abs(r.v) / span) * 100;
+    return `<div class="bar" tabindex="0" style="--zero:${zero}%" data-tip="${esc(r.tip || '')}"><span>${esc(r.name)}${r.sub ? `<small>${esc(r.sub)}</small>` : ''}</span><span class="track">${r.v ? `<i class="${r.v > 0 ? 'p' : 'm'}" style="left:${r.v > 0 ? zero : zero - w}%;width:${w}%"></i>` : ''}</span><b>${signed(r.v)}</b></div>`;
+  }).join('');
+}
+const nameOf = (s) => state.r.names[s] || '';
+
+// ---------- Итоги ----------
+const PARTS = [
+  [/^Mark-to-Market/i, 'Изменение цен', 'Бумаги подорожали или подешевели. Сюда входят и проданные за этот период.'],
+  [/^Realized/i, 'Результат продаж', 'Прибыль или убыток от бумаг, которые были проданы.'],
+  [/^Change in Unrealized/i, 'Изменение цен того, что не продано', 'Эта прибыль или убыток пока «на бумаге».'],
+  [/^Change in Dividend Accruals/i, 'Дивиденды в пути', 'Уже объявлены, но деньги ещё не пришли. Минус значит, что обещанное раньше выплатили.'],
+  [/^Change in Interest Accruals/i, 'Проценты в пути', 'Уже начислены, но ещё не выплачены.'],
+  [/^Dividends/i, 'Дивиденды', 'Компании поделились с тобой прибылью.'],
+  [/^Payment.? in Lieu/i, 'Выплаты вместо дивидендов', 'То же, что дивиденды, но твои акции в этот момент были одолжены другому.'],
+  [/^(Withholding Tax|871)/i, 'Налог с дивидендов', 'Его удержали сразу, ещё до зачисления денег.'],
+  [/Interest/i, 'Проценты', 'Плюс: брокер заплатил за свободные деньги. Минус: ты платишь за заём у брокера.'],
+  [/^Commissions/i, 'Комиссии за сделки', 'Плата брокеру за покупки и продажи.'],
+  [/Fees/i, 'Прочие сборы', 'Например, подписка на котировки.'],
+  [/FX Trans/i, 'Изменение курсов валют', 'Часть денег и бумаг в другой валюте, а её курс изменился.'],
+  [/Transaction (Tax|Fees)|Sales Tax/i, 'Налоги и сборы со сделок', 'Их берут биржи и государства при покупке или продаже.'],
+];
+const partOf = (label) => PARTS.find(([re]) => re.test(label));
+function viewSum(el) {
+  const { s, r } = state;
+  if (s.end === null || s.start === null) { el.innerHTML = '<div class="card">В этом отчёте нет раздела «Change in NAV», поэтому итоги посчитать нельзя. Посмотри вкладку «Мои бумаги».</div>'; return; }
+  const won = s.profit >= 0, diff = s.end - s.start;
+  const year = r.mtm.filter((x) => x.asset !== 'Forex' && Math.abs(x.total) >= 0.5).sort((a, b) => b.total - a.total);
+  const top = year.length > 16 ? [...year.slice(0, 8), ...year.slice(-8)] : year;
+  const lost = year.filter((x) => x.total < 0), lostSum = lost.reduce((a, x) => a + x.total, 0);
+  const net = s.put - s.took;
+  el.innerHTML = `
+    <div class="card"><p class="lead">За это время на счёте стало ${diff >= 0 ? 'больше' : 'меньше'} на <b>${cur(Math.abs(diff))}</b>.
+      ${Math.abs(net) >= 1 ? `Из них ${net > 0 ? `<b>${cur(net)}</b> добавлено тобой (пополнения минус снятия)` : `<b>${cur(-net)}</b> снято тобой (снятия минус пополнения)`}, а сами вложения` : 'Вложения'} ${won ? 'заработали' : 'потеряли'} <b>${cur(Math.abs(s.profit))}</b>.</p></div>
+    <div class="tiles"><div><span>Было</span><b>${cur(s.start)}</b></div><div><span>Внесено</span><b>${cur(s.put)}</b></div><div><span>Снято</span><b>${cur(s.took)}</b></div><div><span>${won ? 'Заработано' : 'Потеряно'}</span><b>${signed(s.profit)}</b></div><div><span>Стало</span><b>${cur(s.end)}</b></div></div>
+    ${r.nav.twr !== null ? `<p class="muted">Доходность за период: ${pct(r.nav.twr, 2)}. Её посчитал IBKR так, чтобы пополнения и снятия на неё не влияли.</p>` : ''}
+    <div class="card"><h2>Из чего сложился результат</h2><div class="scroll"><table>${s.parts.filter((p) => Math.abs(p.value) >= 0.005).map((p) => { const x = partOf(p.label); return `<tr><td>${x ? x[1] : esc(p.label)}<small>${x ? x[2] : 'Так эта строка называется в отчёте.'}</small></td><td>${signed(p.value, base, 2)}</td></tr>`; }).join('')}<tr class="sum"><td>Итого</td><td>${signed(s.profit, base, 2)}</td></tr></table></div></div>
+    ${top.length ? `<div class="card"><h2>Кто заработал, а кто потерял</h2><p class="muted">Результат каждой бумаги за период отчёта, без дивидендов. ${lost.length ? `Бумаг в минусе: ${lost.length}, вместе ${cur(lostSum)}.` : 'Ни одна бумага не ушла в минус.'}${year.length > 16 ? ' Показаны 8 лучших и 8 худших.' : ''}</p>${bars(top.map((x) => ({ name: x.symbol, sub: nameOf(x.symbol), v: x.total, tip: `${nameOf(x.symbol) || x.symbol}: ${signed(x.total, base, 2)} за период` })))}</div>` : ''}`;
+}
+
+// ---------- Мои бумаги ----------
+function viewPos(el) {
+  const { hs, s, r } = state;
+  const rows = [...hs].sort((a, b) => (b.valueBase ?? 0) - (a.valueBase ?? 0)), total = hs.reduce((a, h) => a + (h.valueBase ?? 0), 0) + s.cash;
+  const big = rows[0]?.valueBase && total > 0 && (rows[0].valueBase / total) * 100;
+  const sold = r.performance.filter((x) => x.asset !== 'Forex' && Math.abs(x.realized) >= 0.005).sort((a, b) => b.realized - a.realized);
+  el.innerHTML = `
+    <div class="card"><h2>Что у тебя есть на ${day(r.period.to)}</h2>
+      <p>${s.unrealized >= 0 ? `Если всё продать по этим ценам, прибыль с момента покупки составит <b>${cur(s.unrealized)}</b>.` : `Если всё продать по этим ценам, убыток с момента покупки составит <b>${cur(-s.unrealized)}</b>.`} Пока ты не продаёшь, этот результат только «на бумаге».</p>
+      ${big > 40 && r.types[rows[0].symbol] !== 'ETF' ? `<p class="muted">${esc(rows[0].symbol)} занимает ${pct(big, 0)} счёта, поэтому результат сильно зависит от этой одной бумаги.</p>` : ''}
+      <div class="scroll"><table><tr><th>Бумага</th><th>Штук</th><th>Заплачено</th><th>Сейчас стоит</th><th>Результат</th><th>Доля счёта</th></tr>
+      ${rows.map((h) => `<tr><td><b>${esc(h.symbol)}</b>${r.types[h.symbol] === 'ETF' ? ' · фонд' : ''}<small>${esc(h.name)}</small></td><td>${num(h.qty)}</td><td>${h.rate === null ? '?' : cur(h.cost * h.rate)}</td><td>${h.rate === null ? cur(h.value, h.currency) : cur(h.valueBase)}${h.currency !== base ? `<small>${cur(h.value, h.currency)}</small>` : ''}</td><td>${h.rate === null ? signed(h.pnl, h.currency) : signed(h.pnlBase)}<small>${h.cost ? `${h.pnl >= 0 ? '+' : ''}${pct((h.pnl / Math.abs(h.cost)) * 100)}` : ''}</small></td><td>${h.valueBase === null || !total ? '?' : pct((h.valueBase / total) * 100)}</td></tr>`).join('')}
+      <tr><td><b>Деньги</b><small>Свободные, не вложены</small></td><td></td><td></td><td>${cur(s.cash)}</td><td></td><td>${total ? pct((s.cash / total) * 100) : ''}</td></tr>
+      <tr class="sum"><td>Всего</td><td></td><td></td><td>${cur(total)}</td><td>${signed(hs.reduce((a, h) => a + (h.pnlBase ?? 0), 0))}</td><td></td></tr></table></div></div>
+    <div class="card"><h2>Что уже продано за период</h2>${sold.length ? `<p>Этот результат уже зафиксирован. Обычно именно с него считают налог.</p><div class="scroll"><table><tr><th>Бумага</th><th>Результат</th></tr>${sold.map((x) => `<tr><td><b>${esc(x.symbol)}</b><small>${esc(nameOf(x.symbol))}</small></td><td>${signed(x.realized, base, 2)}</td></tr>`).join('')}<tr class="sum"><td>Итого</td><td>${signed(s.realized, base, 2)}</td></tr></table></div>` : '<p>За этот период продаж с прибылью или убытком не было.</p>'}</div>`;
+}
+
+// ---------- Дивиденды и расходы ----------
+function viewDiv(el) {
+  const { r, s } = state, by = {};
+  const add = (list, k) => list.forEach((x) => {
+    const sym = x.text.match(/^(.+?)\s*\(/)?.[1] || 'Прочее', rate = r.rates[x.currency];
+    if (rate === undefined) return;
+    (by[sym] ||= { got: 0, tax: 0 })[k] += x.amount * rate;
+  });
+  add(r.dividends, 'got'); add(r.pil, 'got'); add(r.withholding, 'tax');
+  const rows = Object.entries(by).sort((a, b) => b[1].got - a[1].got);
+  const costs = s.parts.filter((p) => /Fees|Commissions|Transaction|Sales Tax/i.test(p.label) && p.value), costSum = costs.reduce((a, p) => a + p.value, 0);
+  el.innerHTML = `
+    <div class="card"><h2>Дивиденды</h2>${s.dividends || rows.length ? `<p>Компании начислили <b>${cur(s.dividends, base, 2)}</b>. Налога сразу удержали <b>${cur(Math.abs(s.withholding), base, 2)}</b>. На счёт пришло <b>${cur(s.dividends + s.withholding, base, 2)}</b>.</p>
+      ${rows.length ? `<div class="scroll"><table><tr><th>Кто заплатил</th><th>Начислено</th><th>Удержан налог</th><th>Ставка</th></tr>${rows.map(([k, v]) => `<tr><td><b>${esc(k)}</b><small>${esc(nameOf(k))}</small></td><td>${cur(v.got, base, 2)}</td><td>${cur(v.tax, base, 2)}</td><td>${v.got > 0 ? pct((-v.tax / v.got) * 100, 0) : ''}</td></tr>`).join('')}</table></div>` : ''}
+      <p class="small muted">Удержанный налог часто можно зачесть в декларации своей страны. Суммы по бумагам пересчитаны по курсу на конец периода, поэтому могут немного отличаться от общего итога.</p>` : '<p>За этот период дивидендов не было.</p>'}</div>
+    <div class="card"><h2>Проценты</h2><p>${s.interest > 0 ? `Брокер заплатил тебе <b>${cur(s.interest, base, 2)}</b> за свободные деньги на счёте.` : s.interest < 0 ? `Ты платишь брокеру за заём: <b>${cur(-s.interest, base, 2)}</b>. Такое бывает, если покупать бумаг больше, чем есть денег.` : 'За этот период процентов не было.'}</p></div>
+    <div class="card"><h2>Во что обошёлся брокер</h2>${costs.length ? `<div class="scroll"><table>${costs.map((p) => { const x = partOf(p.label); return `<tr><td>${x ? x[1] : esc(p.label)}</td><td>${signed(p.value, base, 2)}</td></tr>`; }).join('')}<tr class="sum"><td>Итого</td><td>${signed(costSum, base, 2)}</td></tr></table></div>` : '<p>Комиссий и сборов в отчёте нет.</p>'}</div>`;
+}
+
+// ---------- Зафиксировать прибыль ----------
+function viewTax(el) {
+  const { r, s, hs } = state;
+  const t = { limit: '', cur: base, rate: '', div: true, int: true, ...(settings.tax || {}) };
+  const list = hs.filter((h) => h.qty > 0 && h.unit).sort((a, b) => b.pnlBase - a.pnlBase);
+  const lots = list.length > 0 && list.every(hasLots);
+  const curs = [...new Set([base, 'EUR', 'USD', 'GBP', 'CHF', 'PLN', t.cur])];
+  el.innerHTML = `
+    <div class="card"><h2>Сколько прибыли можно взять без налога</h2>
+      <p>Во многих странах часть дохода за год не облагается налогом. Если лимит ещё не выбран, можно продать часть подорожавших бумаг и взять прибыль без налога. Неиспользованный лимит обычно сгорает в конце налогового года.</p>
+      <div><label class="f">Лимит на год<input type="number" id="limit" min="0" step="any" value="${esc(t.limit)}" placeholder="1000"></label>
+      <label class="f">Валюта лимита<select id="lcur">${curs.map((c) => `<option${c === t.cur ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+      <label class="f" id="lratebox">Сколько ${esc(base)} в единице валюты<input type="number" id="lrate" min="0" step="any" value="${esc(t.rate)}"></label></div>
+      <div class="row"><button data-limit="1000">Германия: 1 000 €</button><button data-limit="2000">Германия, супруги вместе: 2 000 €</button></div>
+      <label class="c"><input type="checkbox" id="ldiv"${t.div ? ' checked' : ''}><span>Дивиденды тоже расходуют лимит (в Германии да)</span></label>
+      <label class="c"><input type="checkbox" id="lint"${t.int ? ' checked' : ''}><span>Проценты тоже расходуют лимит (в Германии да)</span></label>
+      <p class="small muted">Для другой страны узнай свой лимит и впиши его. Если часть лимита уже занята в другом банке, вычти её.</p></div>
+    <div class="card" id="used"></div>
+    <div class="card"><h2>Что продать</h2>
+      <div class="row"><button class="primary" id="auto">Подобрать за меня</button><button id="clear">Очистить</button></div>
+      <p class="small muted">Подбор начинает с бумаг, которые выросли сильнее всего: так продавать нужно меньше. Количество можно поменять.</p>
+      <div class="scroll"><table><tr><th>Бумага</th><th>Есть, штук</th><th>Прибыль, если продать всё</th><th>Продать, штук</th><th>Получишь деньгами</th><th>Из них прибыль</th></tr>
+      ${list.map((h, i) => `<tr><td><b>${esc(h.symbol)}</b><small>${esc(h.name)}</small></td><td>${num(h.qty)}</td><td>${signed(h.pnlBase)}</td><td><input type="number" min="0" max="${h.qty}" step="any" data-sell="${i}" aria-label="Сколько продать ${esc(h.symbol)}"></td><td data-money="${i}"></td><td data-gain="${i}"></td></tr>`).join('')}</table></div>
+      <div id="result" aria-live="polite"></div></div>
+    <div class="card"><h2>Прежде чем продавать</h2><ul>
+      <li>${lots ? 'Прибыль посчитана по отдельным покупкам: первыми продаются самые старые (правило FIFO).' : '<b>Прибыль здесь примерная.</b> В отчёте только средняя цена покупки, а налог чаще считают от самых старых покупок (правило FIFO), и они могли быть дешевле. Если бумага куплена в несколько приёмов, настоящая прибыль может оказаться заметно больше. Перед продажей проверь её в приложении IBKR.'}</li>
+      <li>Цены взяты на ${day(r.period.to)}. Сегодня они уже другие. Продажи после этой даты сюда не попали.</li>
+      <li>Если бумага нравится, её обычно можно сразу купить обратно: новая цена покупки будет выше, и налог в будущем меньше. В некоторых странах для этого есть ограничения, проверь свои.</li>
+      <li>Налоговая может считать иначе: брать курс валют на день каждой сделки, отдельно учитывать убытки по акциям, давать льготу для фондов.</li>
+      <li>Комиссия за новые продажи не учтена.</li></ul></div>`;
+  let left = 0;
+  const calc = () => {
+    Object.assign(t, { limit: $('#limit').value, cur: $('#lcur').value, rate: $('#lrate').value, div: $('#ldiv').checked, int: $('#lint').checked });
+    settings.tax = t; save();
+    const known = r.rates[t.cur];
+    $('#lratebox').hidden = known !== undefined; $('#lratebox').style.display = known !== undefined ? 'none' : '';
+    const rate = known ?? val($('#lrate')), limit = val($('#limit')) * rate;
+    const used = s.realized + (t.div ? s.dividends : 0) + (t.int ? s.interest : 0);
+    left = limit - used;
+    const line = (n, v) => `<tr><td>${n}</td><td>${signed(v, base, 2)}</td></tr>`;
+    $('#used').innerHTML = `<h2>Сколько лимита осталось</h2>${!limit ? `<p>${val($('#limit')) ? `Впиши курс ${esc(t.cur)}, чтобы посчитать.` : 'Впиши свой лимит выше.'}</p>` : left > 0 ? `<p class="lead">Можно взять ещё <b>${cur(left)}</b> прибыли.</p>` : `<p class="lead">Лимит уже выбран${left < -0.5 ? `, доход больше него на <b>${cur(-left)}</b>` : ''}.</p>${list.some((h) => h.pnlBase < 0) ? '<p>Доход за год можно уменьшить, если продать бумаги в минусе. Можно ли зачесть такой убыток, зависит от страны.</p>' : ''}`}
+      ${limit ? `<div class="meter${left < 0 ? ' over' : ''}"><i style="width:${Math.max(0, Math.min(100, (used / limit) * 100))}%"></i></div>` : ''}
+      <div class="scroll"><table>${line('Уже зафиксировано на продажах', s.realized)}${t.div ? line('Дивиденды до налога', s.dividends) : ''}${t.int ? line('Проценты', s.interest) : ''}<tr class="sum"><td>Всего дохода за период отчёта</td><td>${signed(used, base, 2)}</td></tr></table></div>
+      ${Math.abs(s.realizedForex) >= 1 ? `<p class="small muted">Результат обмена валют (${signed(s.realizedForex)}) не включён: его облагают по отдельным правилам.</p>` : ''}
+      ${r.period.from && r.period.from.slice(5) !== '01-01' ? '<p class="note">Отчёт начинается не с 1 января. Лимит обычно считают за весь налоговый год, поэтому нужен отчёт с его начала.</p>' : ''}`;
+    let money = 0, gain = 0, over = false;
+    list.forEach((h, i) => {
+      const inp = $(`[data-sell="${i}"]`), n = val(inp), g = gainOnSale(h, n), m = Math.min(n, h.qty) * h.unit;
+      if (n > h.qty) over = true;
+      inp.setAttribute('aria-invalid', n > h.qty);
+      $(`[data-money="${i}"]`).textContent = n > 0 ? cur(m) : ''; $(`[data-gain="${i}"]`).textContent = n > 0 ? signed(g) : '';
+      if (n > 0) { money += m; gain += g; }
+    });
+    $('#result').innerHTML = !money ? '' : `${over ? '<p class="note bad">Указано больше штук, чем есть. Посчитано по тому, что есть.</p>' : ''}<p class="note ${limit && gain > left + 0.5 ? 'bad' : 'ok'}">Получишь примерно <b>${cur(money)}</b>, из них прибыль <b>${signed(gain)}</b>. ${!limit ? '' : gain > left + 0.5 ? `Это больше остатка лимита на <b>${cur(gain - Math.max(0, left))}</b>. С этой части может понадобиться заплатить налог.` : `Это укладывается в лимит, останется ещё ${cur(left - gain)}.`}</p>${lots ? '' : '<p class="note"><b>Это оценка по средней цене.</b> Если бумага куплена в несколько приёмов, настоящая прибыль может быть больше и выйти за лимит. Проверь её в IBKR перед продажей.</p>'}`;
+  };
+  $$('[data-limit]', el).forEach((b) => { b.onclick = () => { $('#limit').value = b.dataset.limit; $('#lcur').value = 'EUR'; $('#ldiv').checked = $('#lint').checked = true; calc(); }; });
+  $('#auto').onclick = () => {
+    if (left <= 0) { $('#result').innerHTML = '<p class="note">Сначала впиши лимит. Если он уже выбран, продать без налога больше не получится.</p>'; return; }
+    const plan = planHarvest(list, left); list.forEach((h, i) => { $(`[data-sell="${i}"]`).value = plan[h.symbol] || ''; }); calc();
+    if (!Object.keys(plan).length) $('#result').innerHTML = '<p class="note">Подходящих продаж нет: либо нет бумаг в плюсе, либо прибыль даже с одной штуки больше остатка.</p>';
+  };
+  $('#clear').onclick = () => { $$('[data-sell]').forEach((i) => { i.value = ''; }); calc(); };
+  el.oninput = calc; calc();
+}
+
+// ---------- Ребалансировка ----------
+function viewReb(el) {
+  const { s, hs, r } = state;
+  const o = { buyOnly: false, frac: false, min: '', ...(settings.reb || {}) };
+  const targets = settings.targets || {};
+  if (state.extra === undefined || state.extraFor !== r) { state.extra = (state.demo ? [] : settings.extra || []).filter((x) => !hs.some((h) => h.symbol === x.key)); state.extraFor = r; state.add = ''; }
+  // одна бумага может лежать в двух строках (например, в двух валютах) — считаем их вместе
+  const map = new Map();
+  for (const h of hs) if (h.unit && h.qty > 0) { const m = map.get(h.symbol); if (m) { m.value += h.valueBase; m.hs.push(h); } else map.set(h.symbol, { key: h.symbol, name: h.name, value: h.valueBase, unit: h.unit, hs: [h] }); }
+  const items = [...map.values()].sort((a, b) => b.value - a.value).concat(state.extra.map((x) => ({ key: x.key, name: 'Новая бумага', value: 0, unit: x.price, isNew: true, hs: [] })));
+  const total0 = items.reduce((a, i) => a + i.value, 0) + s.cash;
+  const share = (i) => (total0 ? (i.value / total0) * 100 : 0);
+  const shorts = hs.some((h) => h.qty < 0);
+  el.innerHTML = `
+    <div class="card"><h2>Каким должен быть портфель</h2>
+      <p>Со временем одни бумаги растут быстрее других, и доли сбиваются. Впиши, сколько процентов должна занимать каждая. Всё, что останется до 100%, будет деньгами.</p>
+      <div class="scroll"><table><tr><th>Бумага</th><th>Стоит</th><th>Сейчас</th><th>Должно быть, %</th><th>Что сделать</th><th>Станет</th></tr>
+      ${items.map((x, i) => `<tr><td><b>${esc(x.key)}</b>${x.isNew ? ` <button class="link small" data-del="${esc(x.key)}">убрать</button>` : ''}<small>${esc(x.name)}</small></td><td>${cur(x.value)}</td><td>${pct(share(x))}</td><td><input type="number" min="0" max="100" step="any" data-t="${i}" value="${esc(targets[x.key] ?? '')}" aria-label="Сколько процентов должно быть в ${esc(x.key)}"></td><td data-do="${i}"></td><td data-after="${i}"></td></tr>`).join('')}
+      <tr><td><b>Деньги</b></td><td>${cur(s.cash)}</td><td>${pct(total0 ? (s.cash / total0) * 100 : 0)}</td><td id="cashT"></td><td></td><td id="cashA"></td></tr></table></div>
+      <div class="row"><button id="asnow">Вписать как сейчас</button><button id="even">Всем поровну</button><button id="wipe">Очистить</button></div>
+      <details${state.addOpen ? ' open' : ''}><summary>Добавить бумагу, которой ещё нет</summary><div class="row"><label class="f">Тикер<input type="text" id="nk" maxlength="20" placeholder="VWCE"></label><label class="f">Цена одной штуки в ${esc(base)}<input type="number" id="np" min="0" step="any"></label><button id="nadd">Добавить</button></div></details></div>
+    <div class="card"><h2>Как это сделать</h2>
+      <label class="f">Добавлю денег, ${esc(base)}<input type="number" id="add" min="0" step="any" value="${esc(state.add)}" placeholder="0"></label>
+      <label class="f">Не трогать, если меньше, ${esc(base)}<input type="number" id="min" min="0" step="any" value="${esc(o.min)}" placeholder="0"></label>
+      <label class="c"><input type="checkbox" id="buyonly"${o.buyOnly ? ' checked' : ''}><span>Только докупать, ничего не продавать<br><small class="muted">Так не появится налог с продаж, но выравнивать доли придётся дольше.</small></span></label>
+      <label class="c"><input type="checkbox" id="frac"${o.frac ? ' checked' : ''}><span>Можно покупать части акций</span></label></div>
+    <div class="card" id="todo" aria-live="polite"></div>
+    ${shorts ? '<p class="note">В отчёте есть короткие позиции (бумаги, проданные в долг). В ребалансировке они не участвуют.</p>' : ''}`;
+  const calc = () => {
+    items.forEach((x, i) => { const v = $(`[data-t="${i}"]`).value; if (v === '') delete targets[x.key]; else targets[x.key] = v; x.target = Math.max(0, val($(`[data-t="${i}"]`))); });
+    Object.assign(o, { buyOnly: $('#buyonly').checked, frac: $('#frac').checked, min: $('#min').value }); state.add = $('#add').value;
+    if (!state.demo) Object.assign(settings, { targets, extra: state.extra }); settings.reb = o; save();
+    const out = $('#todo'), sum = items.reduce((a, x) => a + x.target, 0), blank = () => { $$('[data-do],[data-after]', el).forEach((c) => { c.textContent = ''; }); $('#cashA').textContent = ''; };
+    $('#cashT').textContent = pct(100 - sum);
+    if (!sum) { blank(); out.innerHTML = '<h2>Что купить и что продать</h2><p>Впиши проценты в таблице выше, и здесь появится список.</p>'; return; }
+    if (sum > 100.005) { blank(); out.innerHTML = `<h2>Что купить и что продать</h2><p class="note bad">Вместе получилось ${pct(sum, 2)}. Убери ${pct(sum - 100, 2)}, чтобы было не больше 100%.</p>`; return; }
+    const res = rebalance(items, { cash: s.cash, add: val($('#add')), buyOnly: o.buyOnly, fractional: o.frac, minTrade: val($('#min')) });
+    let gain = 0;
+    res.rows.forEach((x, i) => {
+      const n = Math.abs(x.units), acts = n > 1e-9;
+      $(`[data-do="${i}"]`).textContent = acts ? `${x.units > 0 ? 'купить' : 'продать'} ${num(n)}` : 'ничего'; $(`[data-after="${i}"]`).textContent = pct(x.after);
+      if (x.units < 0) { let need = n; for (const h of x.hs) { const q = Math.min(need, h.qty); gain += gainOnSale(h, q); need -= q; } }
+    });
+    $('#cashA').textContent = pct(res.total ? (res.cashAfter / res.total) * 100 : 0);
+    const does = res.rows.filter((x) => Math.abs(x.units) > 1e-9).sort((a, b) => a.amount - b.amount);
+    const empty = items.filter((x) => x.value > 0 && !(x.key in targets));
+    out.innerHTML = `<h2>Что купить и что продать</h2>
+      ${empty.length && !o.buyOnly ? `<p class="note">Для ${empty.map((x) => esc(x.key)).join(', ')} процент не вписан. Это считается как 0%, то есть продать всё.</p>` : ''}
+      ${does.length ? `<ul class="todo">${does.map((x) => `<li><span class="verb">${x.units > 0 ? 'Купить' : 'Продать'}</span> <b>${esc(x.key)}</b>: ${num(Math.abs(x.units))} шт., примерно на ${cur(Math.abs(x.amount))}</li>`).join('')}</ul>
+      <p>После этого свободных денег останется <b>${cur(res.cashAfter)}</b>.</p>` : `<p>Ничего делать не нужно${o.buyOnly ? ' или не хватает свободных денег на покупку' : ''}.</p>`}
+      ${does.some((x) => x.amount < 0) ? `<p class="note">Эти продажи зафиксируют ${gain >= 0 ? 'прибыль' : 'убыток'} примерно <b>${cur(Math.abs(gain))}</b>. ${gain > 0 ? 'С неё может понадобиться заплатить налог. Сравни с остатком на вкладке «Зафиксировать прибыль».' : ''} Сначала продай, потом покупай.</p>` : ''}
+      <p class="small muted">Расчёт по ценам и курсам на ${day(r.period.to)}. Перед сделкой проверь свежие цены. Комиссии не учтены.</p>`;
+  };
+  const fill = (f) => { items.forEach((x, i) => { $(`[data-t="${i}"]`).value = f(x); }); calc(); };
+  $('#asnow').onclick = () => fill((x) => Math.floor(share(x) * 10) / 10);
+  $('#even').onclick = () => fill(() => Math.floor(1000 / items.length) / 10);
+  $('#wipe').onclick = () => fill(() => '');
+  $('#nadd').onclick = () => {
+    const key = $('#nk').value.trim().toUpperCase(), price = val($('#np'));
+    if (!key || !(price > 0)) { ($('#nk').value.trim() ? $('#np') : $('#nk')).focus(); return; }
+    state.addOpen = true;
+    if (!items.some((x) => x.key === key)) state.extra.push({ key, price });
+    calc(); viewReb(el);
+  };
+  $$('[data-del]', el).forEach((b) => { b.onclick = () => { state.extra = state.extra.filter((x) => x.key !== b.dataset.del); delete targets[b.dataset.del]; settings.extra = state.extra; save(); viewReb(el); }; });
+  settings.targets = targets;
+  el.oninput = (e) => { if (!['nk', 'np'].includes(e.target.id)) calc(); };
+  calc();
+}
+
+// ---------- Словарик ----------
+const DICT = [
+  ['NAV, Net Asset Value', 'Сколько стоит весь счёт: бумаги плюс деньги.'],
+  ['Realized P/L', 'Зафиксированная прибыль или убыток. Бумага уже продана, результат не изменится.'],
+  ['Unrealized P/L', 'Прибыль или убыток «на бумаге». Бумага ещё у тебя, и завтра цифра будет другой.'],
+  ['Mark-to-Market', 'Насколько изменилась стоимость бумаг за период. Считается от цены в начале периода, а не от цены покупки.'],
+  ['Cost Basis', 'Сколько заплачено за бумагу вместе с комиссией.'],
+  ['Close Price', 'Цена одной штуки на конец дня.'],
+  ['Dividends', 'Часть прибыли, которую компания раздала владельцам акций.'],
+  ['Withholding Tax', 'Налог, который удержали с дивидендов сразу, до зачисления на счёт.'],
+  ['Accruals', 'Деньги, которые уже начислены, но ещё не пришли.'],
+  ['Payment in Lieu', 'Замена дивиденду. Бывает, когда твои акции одолжены другому.'],
+  ['S/T и L/T', 'Короткий и длинный срок владения. Граница в один год важна для налогов США, в других странах правила свои.'],
+  ['FIFO', '«Первым пришёл, первым ушёл». При продаже считается, что сначала продаются самые старые покупки.'],
+  ['Лимит без налога', 'Доход за год, с которого не нужно платить налог. В Германии он называется Sparerpauschbetrag.'],
+  ['Ребалансировка', 'Продать немного того, что разрослось, и докупить того, чего стало мало, чтобы вернуть свои проценты.'],
+  ['ETF', 'Фонд. Покупая одну штуку, ты покупаешь понемногу сразу много компаний.'],
+  ['Forex', 'Обмен валют. IBKR показывает его отдельной строкой рядом с бумагами.'],
+];
+function viewDict(el) {
+  el.innerHTML = `<div class="card"><h2>Слова из отчёта</h2><dl>${DICT.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></div>
+    <div class="card"><h2>Что запоминает эта страница</h2><p>Сам отчёт не сохраняется: закроешь вкладку, и его здесь больше нет. В браузере на этом компьютере остаются только лимит, проценты для ребалансировки, тикеры к ним и цены бумаг, которых ещё нет в портфеле.</p><button id="forget">Стереть и это</button> <span id="forgot" role="status"></span></div>`;
+  $('#forget').onclick = () => { settings = {}; state.extra = undefined; try { localStorage.removeItem(KEY); } catch { /* пусто */ } $('#forgot').textContent = 'Стёрто.'; };
+}
