@@ -101,28 +101,35 @@ export function taxDue(income, wht, church = 0) {
   return est * (1 + 0.055 + church / 100);
 }
 
-/** Vorabpauschale за год отчёта. Засчитывается в первый рабочий день следующего года. */
+/**
+ * Vorabpauschale за год отчёта. Засчитывается в первый рабочий день следующего года.
+ * Если фонд куплен в этом году, цены на 1 января в отчёте нет. Тогда считаем верхнюю границу (est) по цене на конец года:
+ * если фонд за год вырос, начальная цена была ниже, а если нет, Vorabpauschale равна нулю.
+ */
 export function vorabpauschale(r, cls) {
   const { from, to } = r.period, year = +from?.slice(0, 4);
   if (!from || from.slice(5) !== '01-01' || to.slice(0, 4) !== from.slice(0, 4) || to.slice(5) < '12-28' || !BASISZINS[year]) return null;
-  const by = dividendsBySymbol(r), rows = [], missing = [];
+  const by = dividendsBySymbol(r), rows = [], missing = [], est = [];
   for (const p of r.positions) {
     const c = CLASSES[cls(p.symbol)], rate = r.rates[p.currency];
     if (!c.fund || p.qty <= 0 || rows.some((x) => x.symbol === p.symbol)) continue;
     const m = r.mtm.find((x) => x.symbol === p.symbol);
-    if (!m || !m.p0 || !m.p1 || rate === undefined) { missing.push(p.symbol); continue; }
+    const p1 = m?.p1 || p.price, q1 = m?.q1 || p.qty;
+    if (!p1 || rate === undefined) { missing.push(p.symbol); continue; }
+    let exact = !!m?.p0;
     // купленное в течение года: минус 1/12 за каждый полный месяц до месяца покупки
-    let parts = Math.min(m.q0, m.q1), extra = m.q1 - parts;
+    let parts = Math.min(m?.q0 || 0, q1), extra = q1 - parts;
     if (extra > 0) {
       const buys = r.trades.filter((t) => t.symbol === p.symbol && t.qty > 0).sort((a, b) => b.date.localeCompare(a.date));
       for (const t of buys) { const n = Math.min(extra, t.qty); parts += (n * (13 - +t.date.slice(5, 7))) / 12; extra -= n; }
-      if (extra > 1e-6) { missing.push(p.symbol); continue; }
+      if (extra > 1e-6) { parts += extra; exact = false; } // покупка не видна: берём полный год
     }
     const paid = by[p.symbol]?.got || 0;
-    const base = m.p0 * parts * rate * (BASISZINS[year] / 100) * 0.7;
-    const growth = Math.max(0, (m.p1 - m.p0) * m.q1 * rate) + paid;
+    const base = (exact ? m.p0 : p1) * parts * rate * (BASISZINS[year] / 100) * 0.7;
+    const growth = exact ? Math.max(0, (p1 - m.p0) * q1 * rate) + paid : Infinity;
+    if (!exact) est.push(p.symbol);
     const gross = Math.max(0, Math.min(base, growth) - paid);
     rows.push({ symbol: p.symbol, gross, taxed: gross * (1 - c.free) });
   }
-  return { year, rows, missing, gross: sum(rows, (x) => x.gross), taxed: sum(rows, (x) => x.taxed) };
+  return { year, rows, missing, est, gross: sum(rows, (x) => x.gross), taxed: sum(rows, (x) => x.taxed) };
 }

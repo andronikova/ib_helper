@@ -94,7 +94,8 @@ async function open(files, demo = false) {
   }
   const all = joinReports(list), { r, s } = all.main;
   base = r.base;
-  Object.assign(state, { r, s, hs: holdings(r), all, demo, tab: 'sum', cls: {}, box: null });
+  Object.assign(state, { r, s, hs: holdings(r), all, list, demo, tab: 'sum', cls: {}, box: null, vorab: null });
+  rememberVorab();
   $('#error').innerHTML = ''; $('#welcome').hidden = true;
   render(); scrollTo(0, 0);
 }
@@ -285,15 +286,27 @@ function viewDiv(el) {
 }
 
 // ---------- Зафиксировать прибыль (Германия) ----------
-const classOf = (sym) => (state.demo ? state.cls ||= {} : settings.cls ||= {})[sym] || (!state.demo && settings.cls?.[plainTicker(sym)]) || guessClass(state.r, sym);
+const classIn = (r) => (sym) => (state.demo ? state.cls ||= {} : settings.cls ||= {})[sym] || (!state.demo && settings.cls?.[plainTicker(sym)]) || guessClass(r, sym);
+const classOf = (sym) => classIn(state.r)(sym);
+/** Считает Vorabpauschale по всем открытым годовым отчётам и запоминает. Вписанное вручную не трогает. */
+function rememberVorab() {
+  const store = state.demo ? state.vorab ||= {} : settings.vorab ||= {};
+  for (const { r } of state.list) {
+    const v = vorabpauschale(r, classIn(r)), old = v && store[v.year];
+    if (!v || v.missing.length || old?.manual || (old && !old.gross && old.taxed)) continue;
+    store[v.year] = { gross: v.gross, taxed: v.taxed, base: r.base, ...(v.est.length && { est: true }) };
+  }
+  save();
+  return store;
+}
 function viewTax(el) {
   const { r, s, hs } = state;
   const t = { married: false, church: 0, other: '', stockLoss: '', otherLoss: '', rate: '', ...(state.demo ? {} : settings.de) };
   const list = hs.filter((h) => h.qty > 0 && h.unit).sort((a, b) => b.pnlBase - a.pnlBase);
   const lots = list.length > 0 && list.every(hasLots);
   const year = +(r.period.to || '').slice(0, 4), prev = year - 1;
-  const saved = state.demo ? null : settings.vorab?.[prev];
-  const savedOk = saved && saved.base === base;
+  const savedVorab = () => { const v = rememberVorab()[prev]; return v?.base === base ? v : null; };
+  const shown = (v) => (v ? Math.round(v.taxed * 100) / 100 : '');
   const money = (n, id, v, hint = '0') => `<label class="f">${n}<input type="number" id="${id}" min="0" step="any" value="${esc(v)}" placeholder="${hint}"></label>`;
   const symbols = [...new Set([...hs, ...r.performance.filter((x) => x.asset !== 'Forex' && x.realized)].map((x) => x.symbol).concat(Object.keys(dividendsBySymbol(r))))].filter((x) => x !== 'Прочее');
   const hadFunds = () => r.mtm.some((m) => m.q0 > 0 && CLASSES[classOf(m.symbol)].fund);
@@ -307,8 +320,8 @@ function viewTax(el) {
       <details><summary>Убытки прошлых лет и Vorabpauschale</summary>
         <p class="small muted" style="margin-top:8px">Убытки берутся из письма налоговой (Verlustfeststellungsbescheid). Если его нет, оставь пусто.</p>
         <div>${money(`Убыток по акциям, ${esc(base)}`, 'stockLoss', t.stockLoss)}${money(`Прочий убыток, ${esc(base)}`, 'otherLoss', t.otherLoss)}
-        ${money(`Vorabpauschale за ${prev} после льготы, ${esc(base)}`, 'vorab', savedOk ? Math.round(saved.taxed * 100) / 100 : '')}</div>
-        <p class="small muted">Vorabpauschale это доход, который налоговая приписывает фондам, даже если ты их не продаёшь. За ${prev} год он засчитывается в начале ${year} года. Чтобы его посчитать, открой здесь годовой отчёт за ${prev} год: сумма запомнится.</p></details></div>
+        ${money(`Vorabpauschale за ${prev} после льготы, ${esc(base)}`, 'vorab', shown(savedVorab()))}</div>
+        <p class="small muted">Vorabpauschale это доход, который налоговая приписывает фондам, даже если ты их не продаёшь. За ${prev} год он засчитывается в начале ${year} года. Чтобы его посчитать, открой здесь годовой отчёт (Annual) за ${prev} год, можно вместе с этим: сумма подставится сама.</p></details></div>
     <div class="card"><h2>Что это за бумаги</h2>
       <p>От вида бумаги зависит налог. У фонда акций облагается только 70% дохода. Вид угадан по названию, <b>проверь его</b>: у фонда он указан в описании как Aktienfonds или Mischfonds.</p>
       <div class="scroll"><table><tr><th>Бумага</th><th class="l">Вид</th></tr>${symbols.map((x) => `<tr><td><b>${esc(x)}</b><small>${esc(nameOf(x))}</small></td><td class="l"><select style="width:auto;max-width:100%" data-cls="${esc(x)}" aria-label="Вид бумаги ${esc(x)}">${Object.entries(CLASSES).map(([k, c]) => `<option value="${k}"${classOf(x) === k ? ' selected' : ''}>${c.name}</option>`).join('')}</select></td></tr>`).join('')}</table></div></div>
@@ -330,6 +343,8 @@ function viewTax(el) {
     <div class="card" id="decl"></div>`;
   let y, limit = 0;
   const calc = () => {
+    const saved = savedVorab();
+    if (document.activeElement !== $('#vorab')) $('#vorab').value = shown(saved);
     Object.assign(t, { married: !!$('#married').value, church: +$('#church').value, other: $('#other').value, stockLoss: $('#stockLoss').value, otherLoss: $('#otherLoss').value, rate: $('#rate')?.value || '' });
     if (!state.demo) { settings.de = t; save(); }
     const eur = r.rates.EUR ?? val($('#rate'));
@@ -347,10 +362,11 @@ function viewTax(el) {
       ${line('Продажа акций', Math.max(0, y.stock), val($('#stockLoss')) ? 'За вычетом убытка прошлых лет' : '')}
       ${line('Продажа фондов и прочего', y.restTaxed, 'После льготы для фондов')}
       ${line('Дивиденды акций', y.divStock, 'До вычета удержанного налога')}${line('Выплаты фондов', y.divFundTaxed, 'После льготы для фондов')}
-      ${line('Проценты', y.interest)}${line('Vorabpauschale', y.vorab)}${line('Прочий убыток прошлых лет', -y.otherLoss)}
+      ${line('Проценты', y.interest)}${line(`Vorabpauschale за ${prev}`, y.vorab, saved?.est ? 'Не больше этой суммы, точная может быть меньше' : 'После льготы для фондов')}${line('Прочий убыток прошлых лет', -y.otherLoss)}
       <tr class="sum"><td>Облагаемый доход</td><td>${signed(now, base, 2)}</td></tr></table></div>
       ${y.stock < -0.5 ? `<p class="note">По акциям убыток <b>${cur(-y.stock)}</b>. В Германии он уменьшает только прибыль от акций, но не дивиденды, проценты и фонды. Неиспользованный убыток переносится на следующий год.</p>` : ''}
-      ${vat ? `<p class="note"><b>Не хватает Vorabpauschale за ${prev} год.</b> У тебя уже были фонды в начале ${year} года, и часть лимита могла уйти на неё. Открой здесь годовой отчёт (Annual) за ${prev} год, и сумма появится сама.</p>` : ''}
+      ${saved?.est ? `<p class="small muted">Часть фондов куплена в ${prev} году, а их цены на 1 января ${prev} в отчёте нет. Поэтому Vorabpauschale взята с запасом. Если знаешь точную сумму, впиши её выше, в «Убытки прошлых лет и Vorabpauschale».</p>` : ''}
+      ${vat ? `<p class="note"><b>Не хватает Vorabpauschale за ${prev} год.</b> У тебя уже были фонды в начале ${year} года, и часть лимита могла уйти на неё. Открой годовой отчёт (Annual) за ${prev} год, можно вместе с этим, и сумма появится сама. Нужен отчёт с 1 января по 31 декабря.</p>` : ''}
       ${Math.abs(s.realizedForex) >= 1 ? `<p class="small muted">Результат обмена валют (${signed(s.realizedForex)}) не включён: для него свои правила.</p>` : ''}
       ${r.period.from?.slice(5) !== '01-01' ? '<p class="note">Отчёт начинается не с 1 января. Лимит считается за весь год, поэтому нужен отчёт с 1 января.</p>' : ''}`;
     let cash = 0, gain = 0, over = false; const extra = [];
@@ -368,12 +384,11 @@ function viewTax(el) {
     const v = vorabpauschale(r, classOf), nv = $('#nextv');
     nv.hidden = !v || (!v.rows.length && !v.missing.length);
     if (!nv.hidden) {
-      if (!state.demo && !v.missing.length) { (settings.vorab ||= {})[v.year] = { gross: v.gross, taxed: v.taxed, base }; save(); }
-      nv.innerHTML = `<h2>Vorabpauschale за ${v.year} год</h2><p>Она засчитается в начале ${v.year + 1} года и займёт примерно <b>${cur(v.taxed)}</b> нового лимита (до льготы ${cur(v.gross, base, 2)}). Продавать для этого ничего не нужно.</p>
-        ${v.missing.length ? `<p class="note">Не хватило данных для ${v.missing.map(esc).join(', ')}: в отчёте нет цены на начало года или покупок. Сумма неполная.</p>` : state.demo ? '' : `<p class="small muted">Сумма запомнилась и подставится, когда ты откроешь отчёт за ${v.year + 1} год.</p>`}`;
+      nv.innerHTML = `<h2>Vorabpauschale за ${v.year} год</h2><p>Она засчитается в начале ${v.year + 1} года и займёт ${v.est.length ? 'не больше' : 'примерно'} <b>${cur(v.taxed)}</b> нового лимита (до льготы ${cur(v.gross, base, 2)}). Продавать для этого ничего не нужно.</p>
+        ${v.missing.length ? `<p class="note">Не хватило данных для ${v.missing.map(esc).join(', ')}: в отчёте нет цены или курса валюты. Сумма неполная.</p>` : state.demo ? '' : `<p class="small muted">Сумма запомнилась и подставится, когда ты откроешь отчёт за ${v.year + 1} год.</p>`}`;
     }
     const dl = (n, v2, h = '') => (Math.abs(v2) < 0.005 ? '' : `<tr><td>${n}${h ? `<small>${h}</small>` : ''}</td><td>${cur(v2, base, 2)}</td></tr>`);
-    const gross = savedOk && $('#vorab').value !== '' ? saved.gross : 0;
+    const gross = saved && $('#vorab').value !== '' ? saved.gross : 0;
     $('#decl').innerHTML = `<h2>Что внести в декларацию</h2>
       <p>IBKR не удерживает немецкий налог и не принимает Freistellungsauftrag. Поэтому доход нужно указать самостоятельно, а лимит засчитает налоговая. Это черновик для сверки, а не готовая декларация: точные суммы в евро считаются по курсу дня каждой операции.</p>
       <div class="scroll"><table><tr><th>Anlage KAP</th><th>${esc(base)}</th></tr>
@@ -386,9 +401,8 @@ function viewTax(el) {
   };
   $('#vorab').onchange = (e) => {
     if (state.demo) return;
-    settings.vorab ||= {};
-    if (e.target.value === '') delete settings.vorab[prev]; else settings.vorab[prev] = { taxed: val(e.target), gross: 0, base };
-    save();
+    if (e.target.value === '') delete settings.vorab[prev]; else settings.vorab[prev] = { taxed: val(e.target), gross: 0, base, manual: true };
+    save(); calc();
   };
   $$('[data-cls]', el).forEach((x) => { x.onchange = () => { (state.demo ? state.cls : settings.cls)[x.dataset.cls] = x.value; calc(); }; });
   $('#auto').onclick = () => {

@@ -56,6 +56,6 @@ export function importSettings(o) {
   s.extra = list(o.newPapers).filter((x) => x?.key && x.price > 0).map((x) => ({ key: text(x.key), price: +x.price }));
   s.cls = Object.fromEntries(entries(o.classes).filter(([, v]) => Object.hasOwn(CLASSES, v)));
   if (o.tax) s.de = { married: !!o.tax.married, church: [8, 9].includes(+o.tax.church) ? +o.tax.church : 0, other: text(o.tax.other), stockLoss: text(o.tax.stockLoss), otherLoss: text(o.tax.otherLoss), rate: text(o.tax.rate) };
-  s.vorab = Object.fromEntries(entries(o.vorabpauschale).filter(([y]) => /^\d{4}$/.test(y)).map(([y, v]) => [y, { gross: number(v?.gross), taxed: number(v?.taxed), base: text(v?.base) }]));
+  s.vorab = Object.fromEntries(entries(o.vorabpauschale).filter(([y]) => /^\d{4}$/.test(y)).map(([y, v]) => [y, { gross: number(v?.gross), taxed: number(v?.taxed), base: text(v?.base), ...(v?.est && { est: true }), ...(v?.manual && { manual: true }) }]));
   return s;
 }

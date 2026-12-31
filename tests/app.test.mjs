@@ -78,6 +78,9 @@ test('Германия: ставка налога и Vorabpauschale', async () =
   assert.equal(vorabpauschale(flat, cls).gross, 0, 'без роста дохода нет');
   const bought = { ...r, mtm: r.mtm.map((m) => (m.symbol === 'VWCE' ? { ...m, q0: 0 } : m)), trades: [{ symbol: 'VWCE', qty: 100, date: '2025-07-10' }] };
   close(vorabpauschale(bought, cls).gross, v.gross * 6 / 12);
+  // куплено в этом году, цены на начало нет: верхняя граница по цене на конец года
+  const fresh = { ...bought, mtm: bought.mtm.map((m) => (m.symbol === 'VWCE' ? { ...m, p0: null } : m)) }, e = vorabpauschale(fresh, cls);
+  assert.deepEqual(e.est, ['VWCE']); assert.deepEqual(e.missing, []); close(e.gross, 100 * 141.2 * 0.0253 * 0.7 * 6 / 12); assert.ok(e.gross >= vorabpauschale(bought, cls).gross);
 });
 
 test('ребалансировка', () => {
@@ -147,7 +150,7 @@ test('файл настроек: пример читается, сохранен
   assert.deepEqual(exportSettings(s), example);
   assert.deepEqual(fromFile(toFile(s)), example); assert.deepEqual(fromFile(JSON.stringify(example)), example);
   const w = {}; new Function('window', toFile(s))(w); assert.deepEqual(w.IB_HELPER_SETTINGS, example);
-  const full = { ...example, tax: { married: true, church: 9, other: '100', stockLoss: '', otherLoss: '', rate: '' }, vorabpauschale: { 2025: { gross: 10, taxed: 7, base: 'EUR' } }, newPapers: [{ key: 'NEW', price: 5 }] };
+  const full = { ...example, tax: { married: true, church: 9, other: '100', stockLoss: '', otherLoss: '', rate: '' }, vorabpauschale: { 2025: { gross: 10, taxed: 7, base: 'EUR', est: true } }, newPapers: [{ key: 'NEW', price: 5 }] };
   assert.deepEqual(JSON.parse(JSON.stringify(exportSettings(importSettings(full)))), full);
   assert.throws(() => importSettings({ rules: [] })); assert.throws(() => importSettings(null));
   assert.deepEqual(importSettings({ ...example, classes: { X: 'bad', Y: 'stock' } }).cls, { Y: 'stock' });
