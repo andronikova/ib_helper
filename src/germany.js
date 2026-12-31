@@ -67,6 +67,9 @@ export function taxYear(r, s, { cls, vorab = 0, stockLoss = 0, otherLoss = 0 }) 
   };
 }
 
+/** Новый год: дохода по отчёту ещё нет, только Vorabpauschale за прошлый. */
+export const freshYear = (vorab = 0) => ({ stock: 0, stockGains: 0, stockLosses: 0, restTaxed: 0, divStock: 0, divFund: 0, divFundTaxed: 0, interest: 0, vorab, otherLoss: 0, wht: 0, other: vorab });
+
 /** Облагаемый доход до лимита. Минус по акциям не уменьшает остальной доход, поэтому обрезается нулём. */
 export function taxable(y, extra = []) {
   let stock = y.stock, other = y.other;

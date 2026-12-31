@@ -1,5 +1,6 @@
 // Файл личных настроек: группы, тикеры, виды бумаг, налоговые поля. Живёт на компьютере человека, не в репозитории.
 import { newNode, leaves, plainTicker } from './rules.js';
+import { MARKETS } from './markets.js';
 import { CLASSES } from './germany.js';
 
 export const FORMAT = 'ib-helper-settings';
@@ -32,6 +33,7 @@ export function exportSettings(s) {
   if (s.targets && Object.keys(s.targets).length) out.targets = s.targets;
   if (s.extra?.length) out.newPapers = s.extra;
   if (s.cls && Object.keys(s.cls).length) out.classes = s.cls;
+  if (s.exch && Object.keys(s.exch).length) out.exchanges = s.exch;
   if (s.de) out.tax = s.de;
   if (s.vorab && Object.keys(s.vorab).length) out.vorabpauschale = s.vorab;
   return out;
@@ -55,6 +57,7 @@ export function importSettings(o) {
   s.targets = Object.fromEntries(entries(o.targets).map(([k, v]) => [k, text(v)]));
   s.extra = list(o.newPapers).filter((x) => x?.key && x.price > 0).map((x) => ({ key: text(x.key), price: +x.price }));
   s.cls = Object.fromEntries(entries(o.classes).filter(([, v]) => Object.hasOwn(CLASSES, v)));
+  s.exch = Object.fromEntries(entries(o.exchanges).filter(([, v]) => Object.hasOwn(MARKETS, v)));
   if (o.tax) s.de = { married: !!o.tax.married, church: [8, 9].includes(+o.tax.church) ? +o.tax.church : 0, other: text(o.tax.other), stockLoss: text(o.tax.stockLoss), otherLoss: text(o.tax.otherLoss), rate: text(o.tax.rate) };
   s.vorab = Object.fromEntries(entries(o.vorabpauschale).filter(([y]) => /^\d{4}$/.test(y)).map(([y, v]) => [y, { gross: number(v?.gross), taxed: number(v?.taxed), base: text(v?.base), ...(v?.est && { est: true }), ...(v?.manual && { manual: true }) }]));
   return s;

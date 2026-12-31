@@ -3,9 +3,10 @@ import * as pdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import { readPdf } from './pdf.js';
 import { parseCsvStatement } from './parsecsv.js';
 import { parseStatement } from './parse.js';
-import { summarize, holdings, gainOnSale, hasLots, rebalance, joinReports } from './calc.js';
-import { CLASSES, guessClass, dividendsBySymbol, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from './germany.js';
+import { summarize, holdings, gainOnSale, hasLots, rebalance, joinReports, buyAfterSale } from './calc.js';
+import { CLASSES, guessClass, dividendsBySymbol, taxYear, taxable, room, planSales, taxDue, vorabpauschale, freshYear } from './germany.js';
 import { newNode, defaultRules, flat, leaves, unfilled, applyRules, autoAssign, plainTicker, sharesNow, targetInGroup } from './rules.js';
+import { MARKETS, marketOf, onDay, nextOpen, settles, germanNow } from './markets.js';
 import DEMO from 'demo-pdf';
 import { importSettings, toFile, fromFile, FILE_NAME } from './settings.js';
 
@@ -94,7 +95,7 @@ async function open(files, demo = false) {
   }
   const all = joinReports(list), { r, s } = all.main;
   base = r.base;
-  Object.assign(state, { r, s, hs: holdings(r), all, list, demo, tab: 'sum', cls: {}, box: null, vorab: null });
+  Object.assign(state, { r, s, hs: holdings(r), all, list, demo, tab: 'sum', cls: {}, box: null, vorab: null, exch: null, when: null, buyMode: null });
   rememberVorab();
   $('#error').innerHTML = ''; $('#welcome').hidden = true;
   render(); scrollTo(0, 0);
@@ -306,6 +307,9 @@ function viewTax(el) {
   const lots = list.length > 0 && list.every(hasLots);
   const year = +(r.period.to || '').slice(0, 4), prev = year - 1;
   const savedVorab = () => { const v = rememberVorab()[prev]; return v?.base === base ? v : null; };
+  const clock = germanNow(), store = state.demo ? (state.exch ||= {}) : (settings.exch ||= {});
+  const exOf = (sym) => store[sym] ?? marketOf(r.exch[sym]);
+  const when = state.when && state.when >= r.period.to ? state.when : clock.date > r.period.to ? clock.date : r.period.to;
   const shown = (v) => (v ? Math.round(v.taxed * 100) / 100 : '');
   const money = (n, id, v, hint = '0') => `<label class="f">${n}<input type="number" id="${id}" min="0" step="any" value="${esc(v)}" placeholder="${hint}"></label>`;
   const symbols = [...new Set([...hs, ...r.performance.filter((x) => x.asset !== 'Forex' && x.realized)].map((x) => x.symbol).concat(Object.keys(dividendsBySymbol(r))))].filter((x) => x !== 'Прочее');
@@ -327,21 +331,24 @@ function viewTax(el) {
       <div class="scroll"><table><tr><th>Бумага</th><th class="l">Вид</th></tr>${symbols.map((x) => `<tr><td><b>${esc(x)}</b><small>${esc(nameOf(x))}</small></td><td class="l"><select style="width:auto;max-width:100%" data-cls="${esc(x)}" aria-label="Вид бумаги ${esc(x)}">${Object.entries(CLASSES).map(([k, c]) => `<option value="${k}"${classOf(x) === k ? ' selected' : ''}>${c.name}</option>`).join('')}</select></td></tr>`).join('')}</table></div></div>
     <div class="card" id="used" aria-live="polite"></div>
     <div class="card"><h2>Что продать</h2>
+      <label class="f">День продажи<input type="date" id="when" style="width:auto" min="${esc(r.period.to)}" value="${esc(when)}"></label>
+      <div id="dayinfo" aria-live="polite"></div>
       <div class="row"><button class="primary" id="auto">Подобрать за меня</button><button id="clear">Очистить</button></div>
-      <p class="small muted">Подбор начинает с бумаг, которые выросли сильнее всего: так продавать нужно меньше. Количество можно поменять.</p>
-      <div class="scroll"><table><tr><th>Бумага</th><th>Есть, штук</th><th>Прибыль, если продать всё</th><th>Продать, штук</th><th>Получишь деньгами</th><th>Из них прибыль</th></tr>
-      ${list.map((h, i) => `<tr><td><b>${esc(h.symbol)}</b><small>${esc(h.name)}</small></td><td>${num(h.qty)}</td><td>${signed(h.pnlBase)}</td><td><input type="number" min="0" max="${h.qty}" step="any" data-sell="${i}" aria-label="Сколько продать ${esc(h.symbol)}"></td><td data-money="${i}"></td><td data-gain="${i}"></td></tr>`).join('')}</table></div>
+      <p class="small muted">Подбор начинает с бумаг, которые выросли сильнее всего: так продавать нужно меньше. Бумаги, чья биржа в этот день закрыта, не предлагаются. Количество и биржу можно поменять.</p>
+      <div class="scroll"><table><tr><th>Бумага</th><th class="l">Биржа</th><th>Есть, штук</th><th>Прибыль, если продать всё</th><th>Продать, штук</th><th>Получишь деньгами</th><th>Из них прибыль</th></tr>
+      ${list.map((h, i) => `<tr><td><b>${esc(h.symbol)}</b><small>${esc(h.name)}</small></td><td class="l"><select data-ex="${esc(h.symbol)}" style="width:auto;max-width:190px" aria-label="Биржа ${esc(h.symbol)}"><option value="">Не знаю</option>${Object.entries(MARKETS).map(([k, m]) => `<option value="${k}"${exOf(h.symbol) === k ? ' selected' : ''}>${m.name}</option>`).join('')}</select><small data-open="${esc(h.symbol)}"></small></td><td>${num(h.qty)}</td><td>${signed(h.pnlBase)}</td><td><input type="number" min="0" max="${h.qty}" step="any" data-sell="${i}" aria-label="Сколько продать ${esc(h.symbol)}"></td><td data-money="${i}"></td><td data-gain="${i}"></td></tr>`).join('')}</table></div>
       <div id="result" aria-live="polite"></div></div>
+    <div class="card" id="buy" aria-live="polite"></div>
     <div class="card" id="nextv"></div>
     <div class="card"><h2>Прежде чем продавать</h2><ul>
-      <li><b>Считается день сделки.</b> Чтобы продажа попала в этот год, она должна исполниться до конца декабря. Xetra 31 декабря закрыта, американские биржи обычно работают.</li>
+      <li><b>Считается день сделки.</b> Год налога определяется по дню, когда продажа исполнилась. Расписание бирж посчитано по их обычным правилам. В IBKR проверь, открыта ли биржа сейчас.</li>
       <li>${lots ? 'Прибыль посчитана по отдельным покупкам: первыми продаются самые старые (правило FIFO). Так же считает налоговая.' : '<b>Прибыль здесь примерная.</b> В отчёте только средняя цена покупки, а в Германии первыми считаются проданными самые старые покупки (правило FIFO). Они могли быть дешевле, и тогда прибыль больше.'}</li>
       <li>Налоговая переводит покупку и продажу в евро по курсу дня каждой сделки. У бумаг в долларах прибыль в евро может заметно отличаться.</li>
       <li>Проданное можно купить обратно, чтобы новая цена покупки была выше. Сначала дождись продажи, потом покупай: встречные заявки самому себе запрещены.</li>
       <li>Если за фонд уже засчитывалась Vorabpauschale, при продаже она вычитается из прибыли. Здесь это не учтено, поэтому настоящий доход может быть чуть меньше.</li>
       <li>Цены взяты на ${day(r.period.to)}. Более поздние сделки и комиссия за новые продажи не учтены.</li></ul></div>
     <div class="card" id="decl"></div>`;
-  let y, limit = 0;
+  let y, limit = 0, ys, date = when, sameYear = true; // ys — доход того года, в котором продажа
   const calc = () => {
     const saved = savedVorab();
     if (document.activeElement !== $('#vorab')) $('#vorab').value = shown(saved);
@@ -369,18 +376,32 @@ function viewTax(el) {
       ${vat ? `<p class="note"><b>Не хватает Vorabpauschale за ${prev} год.</b> У тебя уже были фонды в начале ${year} года, и часть лимита могла уйти на неё. Открой годовой отчёт (Annual) за ${prev} год, можно вместе с этим, и сумма появится сама. Нужен отчёт с 1 января по 31 декабря.</p>` : ''}
       ${Math.abs(s.realizedForex) >= 1 ? `<p class="small muted">Результат обмена валют (${signed(s.realizedForex)}) не включён: для него свои правила.</p>` : ''}
       ${r.period.from?.slice(5) !== '01-01' ? '<p class="note">Отчёт начинается не с 1 января. Лимит считается за весь год, поэтому нужен отчёт с 1 января.</p>' : ''}`;
-    let cash = 0, gain = 0, over = false; const extra = [];
+    date = $('#when').value || when; state.when = date;
+    const sellYear = +date.slice(0, 4);
+    sameYear = sellYear === year;
+    const nextVorab = rememberVorab()[year];
+    ys = sameYear ? y : freshYear(nextVorab?.base === base ? nextVorab.taxed : 0);
+    const before = taxable(ys), free = limit - before, status = {};
+    list.forEach((h) => { const x = status[h.symbol] = onDay(exOf(h.symbol), date, clock), c = $(`[data-open="${CSS.escape(h.symbol)}"]`); c.textContent = x.open ? `открыта до ${x.close}` : x.open === null ? 'проверь в IBKR' : x.why; });
+    const shut = list.filter((h) => status[h.symbol].open === false), nexts = shut.map((h) => nextOpen(exOf(h.symbol), date, clock)).filter(Boolean).sort();
+    $('#dayinfo').innerHTML = `<p>${day(date)}: ${sameYear ? `продажа попадёт в лимит ${sellYear} года.` : sellYear === year + 1 ? `это уже <b>лимит ${sellYear} года</b>. ${eur ? `Из него свободно <b>${cur(Math.max(0, free))}</b>${nextVorab?.taxed ? `, Vorabpauschale за ${year} уже учтена` : ''}.` : ''}` : 'для такого далёкого дня нужен более свежий отчёт.'}
+      ${date === clock.date ? ` Сейчас в Германии ${clock.time}.` : ''}</p>
+      ${shut.length ? `<p class="note">${shut.length === list.length ? '<b>В этот день продать ничего нельзя.</b>' : `Нельзя продать в этот день: ${shut.map((h) => esc(h.symbol)).join(', ')}.`} ${nexts.length ? `Ближайший день, когда откроется биржа: ${day(nexts[0])}.${+nexts[0].slice(0, 4) !== sellYear ? ` Это уже ${nexts[0].slice(0, 4)} год.` : ''}` : ''}</p>` : ''}
+      ${list.some((h) => status[h.symbol].half) ? '<p class="small muted">День короткий: некоторые биржи закрываются раньше обычного.</p>' : ''}
+      ${!sameYear || date > r.period.to ? `<p class="small muted">Отчёт кончается ${day(r.period.to)}. Сделки и выплаты после этого дня здесь не видны.</p>` : ''}`;
+    let cash = 0, gain = 0, over = false; const extra = [], sold = {}, closed = [];
     list.forEach((h, i) => {
       const inp = $(`[data-sell="${i}"]`), n = Math.max(0, val(inp)), g = gainOnSale(h, n), m = Math.min(n, h.qty) * h.unit;
       if (n > h.qty) over = true;
       inp.setAttribute('aria-invalid', n > h.qty);
       $(`[data-money="${i}"]`).textContent = n > 0 ? cur(m) : ''; $(`[data-gain="${i}"]`).textContent = n > 0 ? signed(g) : '';
-      if (n > 0) { cash += m; gain += g; extra.push({ cls: classOf(h.symbol), gain: g }); }
+      if (n > 0) { cash += m; gain += g; extra.push({ cls: classOf(h.symbol), gain: g }); sold[h.symbol] = (sold[h.symbol] || 0) + Math.min(n, h.qty); if (status[h.symbol].open === false) closed.push(h.symbol); }
     });
-    const after = taxable(y, extra), due = (v) => taxDue(v - limit, y.wht, t.church), more = due(after) - due(now);
-    $('#result').innerHTML = !cash ? '' : `${over ? '<p class="note bad">Указано больше штук, чем есть. Посчитано по тому, что есть.</p>' : ''}
-      <p class="note ${after > Math.max(limit, now) + 0.5 ? 'bad' : 'ok'}">Получишь примерно <b>${cur(cash)}</b>, из них ${gain >= 0 ? 'прибыль' : 'убыток'} <b>${cur(Math.abs(gain))}</b>. ${!eur ? '' : after > Math.max(limit, now) + 0.5 ? `Облагаемый доход выйдет за лимит на <b>${cur(after - limit)}</b>. ${more > 0.5 ? `Налога прибавится примерно <b>${cur(more)}</b>.` : 'Налога почти не прибавится: его закроет налог, уже удержанный за границей.'}` : after <= limit ? `Это укладывается в лимит, свободно останется ${cur(limit - after)}.` : 'Налога от этого не прибавится.'}</p>
+    const after = taxable(ys, extra), due = (v) => taxDue(v - limit, ys.wht, t.church), more = due(after) - due(before);
+    $('#result').innerHTML = !cash ? '' : `${over ? '<p class="note bad">Указано больше штук, чем есть. Посчитано по тому, что есть.</p>' : ''}${closed.length ? `<p class="note bad">Биржа в этот день закрыта для: ${closed.map(esc).join(', ')}. Выбери другой день или убери их.</p>` : ''}
+      <p class="note ${after > Math.max(limit, before) + 0.5 ? 'bad' : 'ok'}">Получишь примерно <b>${cur(cash)}</b>, из них ${gain >= 0 ? 'прибыль' : 'убыток'} <b>${cur(Math.abs(gain))}</b>. ${!eur ? '' : after > Math.max(limit, before) + 0.5 ? `Облагаемый доход выйдет за лимит на <b>${cur(after - limit)}</b>. ${more > 0.5 ? `Налога прибавится примерно <b>${cur(more)}</b>.` : 'Налога почти не прибавится: его закроет налог, уже удержанный за границей.'}` : after <= limit ? `Это укладывается в лимит, свободно останется ${cur(limit - after)}.` : 'Налога от этого не прибавится.'}</p>
       ${lots ? '' : '<p class="note"><b>Это оценка по средней цене.</b> Если бумага куплена в несколько приёмов, настоящая прибыль может быть больше и выйти за лимит. Проверь её в IBKR перед продажей.</p>'}`;
+    showBuy(sold, cash);
     const v = vorabpauschale(r, classOf), nv = $('#nextv');
     nv.hidden = !v || (!v.rows.length && !v.missing.length);
     if (!nv.hidden) {
@@ -399,6 +420,27 @@ function viewTax(el) {
       ${Math.abs(y.divFund) + Math.abs(y.fundSales) + gross < 0.005 ? '<tr><td>Нечего указывать</td><td></td></tr>' : ''}</table></div>
       <p class="small muted" style="margin-top:12px">Номера строк меняются от года к году, поэтому смотри их в форме ELSTER. Комиссии за сделки уже учтены в прибыли, а прочие сборы и проценты за заём вычесть нельзя.</p>`;
   };
+  /** Что купить сразу после продажи: на свободные деньги и на выручку. */
+  const showBuy = (sold, got) => {
+    const p = portfolio(), why = setTargets(p), mode = why ? 'same' : state.buyMode || 'rules', o = p.box.reb;
+    const items = mode === 'same' ? p.items.map((x) => ({ ...x, target: undefined })) : p.items;
+    const plan = buyAfterSale(items, sold, { cash: s.cash, fractional: o.frac, minTrade: +o.min || 0 });
+    const place = (k) => { const m = exOf(k), x = onDay(m, date, clock); if (x.open === null) return 'проверь биржу в IBKR'; if (x.open) return `в тот же день, до ${x.close}`; const d = nextOpen(m, date, clock); return d ? `${day(d)}: раньше биржа закрыта` : 'проверь биржу в IBKR'; };
+    const spend = plan.rows.reduce((a, x) => a + x.amount, 0), ready = Object.keys(sold).map((k) => settles(exOf(k), date)).sort().at(-1);
+    const foreign = [...new Set(plan.rows.map((x) => hs.find((h) => h.symbol === x.key)?.currency).filter((c) => c && c !== base))];
+    $('#buy').innerHTML = `<h2>Что купить после этого</h2>
+      <p>Свободно сейчас <b>${cur(s.cash)}</b>${got ? ` + от продажи <b>${cur(got)}</b> = <b>${cur(s.cash + got)}</b>` : ''}.</p>
+      ${why ? `<p class="note">Купить по правилам не получится: ${why}. Заполни вкладку «Ребалансировка». Пока показано, как выкупить проданное.</p>`
+    : `<div class="row"><label class="c"><input type="radio" name="buym" value="rules"${mode === 'rules' ? ' checked' : ''}><span>По моим правилам</span></label><label class="c" style="margin-left:12px"><input type="radio" name="buym" value="same"${mode === 'same' ? ' checked' : ''}><span>То же, что продано</span></label></div>`}
+      ${plan.rows.length ? `<div class="scroll"><table><tr><th>Купить</th><th>Штук</th><th>Примерно</th><th class="l">Когда</th></tr>${plan.rows.map((x) => `<tr><td><b>${esc(x.key)}</b>${x.back && mode === 'rules' ? '<small>Выкупить обратно: в правилах её нет</small>' : ''}</td><td>${num(x.units)}</td><td>${cur(x.amount)}</td><td class="l">${place(x.key)}</td></tr>`).join('')}
+      <tr class="sum"><td>Вместе</td><td></td><td>${cur(spend)}</td><td></td></tr></table></div><p>После этого останется <b>${cur(plan.cashAfter)}</b>.</p>` : `<p>${got || mode === 'rules' ? 'На покупку не хватает свободных денег, или докупать нечего.' : 'Выбери, что продать, и здесь появится список.'}</p>`}
+      ${got && plan.rows.length ? `<p class="note${r.cashAccount === false ? ' ok' : ''}">${r.cashAccount === false ? 'Сначала дождись, пока продажа исполнится, потом покупай.' : `${r.cashAccount ? '<b>У тебя счёт типа Cash.</b> ' : 'Если у тебя счёт типа Cash: '}IBKR может не дать потратить деньги от продажи сразу. Окончательно они придут примерно ${day(ready)}. До этого можно покупать на то, что уже было свободно: ${cur(Math.max(0, s.cash))}.`}</p>` : ''}
+      ${foreign.length ? `<p class="small muted">Часть бумаг в ${foreign.map(esc).join(', ')}: для покупки может понадобиться обмен валюты.</p>` : ''}
+      <p class="small muted">Расчёт по ценам на ${day(r.period.to)}, без комиссий. Количество сверь со свежими ценами перед покупкой.</p>`;
+    $$('[name=buym]').forEach((x) => { x.onchange = (e) => { e.stopPropagation(); state.buyMode = x.value; calc(); }; });
+  };
+  $$('[data-ex]', el).forEach((x) => { x.onchange = () => { store[x.dataset.ex] = x.value; save(); $$('[data-ex]', el).forEach((q) => { if (q.dataset.ex === x.dataset.ex) q.value = x.value; }); calc(); }; });
+  $('#when').onchange = () => { calc(); $('#auto').click(); };
   $('#vorab').onchange = (e) => {
     if (state.demo) return;
     if (e.target.value === '') delete settings.vorab[prev]; else settings.vorab[prev] = { taxed: val(e.target), gross: 0, base, manual: true };
@@ -406,12 +448,13 @@ function viewTax(el) {
   };
   $$('[data-cls]', el).forEach((x) => { x.onchange = () => { (state.demo ? state.cls : settings.cls)[x.dataset.cls] = x.value; calc(); }; });
   $('#auto').onclick = () => {
-    const plan = limit ? planSales(y, limit, list, classOf) : {};
+    const far = +date.slice(0, 4) > year + 1, can = list.filter((h) => onDay(exOf(h.symbol), date, clock).open !== false);
+    const plan = limit && !far ? planSales(ys, limit, can, classOf) : {};
     list.forEach((h, i) => { $(`[data-sell="${i}"]`).value = plan[h.symbol] || ''; }); calc();
-    if (!Object.keys(plan).length) $('#result').innerHTML = '<p class="note">Продать без налога сейчас нечего: лимит уже выбран, нет бумаг в плюсе или прибыль даже с одной штуки больше остатка.</p>';
+    if (!Object.keys(plan).length) $('#result').innerHTML = !can.length ? '<p class="note">В этот день все биржи закрыты. Выбери другой день.</p>' : '<p class="note">Продать без налога в этот день нечего: лимит уже выбран, нет бумаг в плюсе или прибыль даже с одной штуки больше остатка.</p>';
   };
   $('#clear').onclick = () => { $$('[data-sell]').forEach((i) => { i.value = ''; }); calc(); };
-  el.oninput = calc; calc();
+  el.oninput = (e) => { if (e.target.name !== 'buym') calc(); }; calc();
 }
 
 // ---------- Ребалансировка ----------
@@ -422,18 +465,36 @@ function demoRules() {
 // Правил ещё нет и файла рядом нет: человек, скорее всего, ждал своих настроек.
 const blank = () => !settings.rules || leaves(settings.rules).every(({ n }) => n.w === '' && !n.tickers?.length);
 const noFile = () => !state.demo && !window.IB_HELPER_SETTINGS && blank();
-function viewReb(el) {
-  const { s, hs, r } = state;
+/** Правила и бумаги для ребалансировки: общие для двух вкладок. */
+function portfolio() {
+  const { hs } = state;
   const box = state.demo ? (state.box ||= { ...demoRules(), targets: {}, extra: [], reb: {} }) : settings;
   box.rules ||= defaultRules(); box.assign ||= {}; box.targets ||= {}; box.extra ||= [];
-  const o = box.reb = { mode: 'rules', buyOnly: false, frac: false, min: '', ...(box.reb || {}) };
-  const { rules, assign, targets } = box, byRules = o.mode === 'rules';
+  box.reb = { mode: 'rules', buyOnly: false, frac: false, min: '', ...(box.reb || {}) };
   box.extra = box.extra.filter((x) => !hs.some((h) => h.symbol === x.key));
   // одна бумага может лежать в двух строках (например, в двух валютах) — считаем их вместе
   const map = new Map();
   for (const h of hs) if (h.unit && h.qty > 0) { const m = map.get(h.symbol); if (m) { m.value += h.valueBase; m.hs.push(h); } else map.set(h.symbol, { key: h.symbol, name: h.name, value: h.valueBase, unit: h.unit, hs: [h] }); }
   const items = [...map.values()].sort((a, b) => b.value - a.value).concat(box.extra.map((x) => ({ key: x.key, name: 'Новая бумага', value: 0, unit: x.price, isNew: true, hs: [] })));
-  autoAssign(rules, items.map((x) => x.key), assign);
+  autoAssign(box.rules, items.map((x) => x.key), box.assign);
+  return { box, items };
+}
+/** Проставляет бумагам цели по правилам. Возвращает причину, если правила ещё не готовы. */
+function setTargets({ box, items }) {
+  if (box.reb.mode === 'paper') {
+    let any = 0;
+    for (const x of items) if ((box.targets[x.key] ?? '') !== '') { x.target = Math.max(0, +box.targets[x.key] || 0); any += x.target; }
+    return any > 0 && any <= 100.005 ? '' : 'проценты по бумагам не заполнены';
+  }
+  const ends = new Set(leaves(box.rules).map((x) => x.n.id)), active = items.filter((x) => ends.has(box.assign[x.key]));
+  if (unfilled(box.rules).length || !active.length) return 'правила ещё не заполнены';
+  active.forEach((x) => { x.target = 0; });
+  return applyRules(box.rules, active, box.assign).empty.length ? 'для некоторых частей ещё не выбрана бумага' : '';
+}
+function viewReb(el) {
+  const { s, hs, r } = state;
+  const { box, items } = portfolio(), o = box.reb;
+  const { rules, assign, targets } = box, byRules = o.mode === 'rules';
   const total0 = items.reduce((a, i) => a + i.value, 0) + s.cash;
   const share = (i) => (total0 ? (i.value / total0) * 100 : 0);
   const rows = flat(rules), ends = leaves(rules), isEnd = new Set(ends.map((x) => x.n.id));

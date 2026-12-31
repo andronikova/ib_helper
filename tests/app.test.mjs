@@ -5,8 +5,9 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { parseCsvStatement } from '../src/parsecsv.js';
 import { readPdf } from '../src/pdf.js';
 import { parseStatement, tail, toNumber } from '../src/parse.js';
-import { summarize, holdings, gainOnSale, rebalance, joinReports } from '../src/calc.js';
+import { summarize, holdings, gainOnSale, rebalance, joinReports, buyAfterSale } from '../src/calc.js';
 import { guessClass, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from '../src/germany.js';
+import { marketOf, onDay, nextOpen, settles, germanNow } from '../src/markets.js';
 import { newNode, defaultRules, flat, leafShares, unfilled, applyRules, autoAssign, sharesNow } from '../src/rules.js';
 import { exportSettings, importSettings, toFile, fromFile } from '../src/settings.js';
 
@@ -166,7 +167,7 @@ for (const f of ['demo', 'demo-lots']) test(`${f}: CSV даёт то же, чт�
     if (x && y && typeof x === 'object') { assert.deepEqual(Object.keys(x).sort(), Object.keys(y).sort(), path); for (const k in x) same(x[k], y[k], `${path}.${k}`); return undefined; }
     return assert.equal(x, y, path);
   };
-  for (const k of ['base', 'period', 'nav', 'change', 'positions', 'performance', 'mtm', 'deposits', 'dividends', 'pil', 'withholding', 'interest', 'fees', 'trades', 'names', 'types', 'totals']) same(a[k], b[k], k);
+  for (const k of ['base', 'period', 'nav', 'change', 'positions', 'performance', 'mtm', 'deposits', 'dividends', 'pil', 'withholding', 'interest', 'fees', 'trades', 'names', 'types', 'exch', 'cashAccount', 'totals']) same(a[k], b[k], k);
 });
 test('CSV: чужие и испорченные файлы узнаются', () => {
   const t = csvText('demo.csv');
@@ -189,4 +190,25 @@ test('несколько отчётов складываются, а несов�
   assert.equal(joinReports([a, rep('2025-01-01', '2025-12-31', 5000, 6000, 0)]).problem.kind, 'differs');
   assert.equal(joinReports([a, rep('2025-01-01', '2025-12-31', 1100, 1500, 0, 1, 'USD')]).problem.kind, 'currency');
   assert.equal(joinReports([day]).total, null); assert.equal(joinReports([c, day]).main, c);
+});
+
+test('расписание бирж', () => {
+  const shut = (m, y) => { const out = []; for (let d = Date.UTC(y, 0, 1); d < Date.UTC(y + 1, 0, 1); d += 864e5) { const s = new Date(d).toISOString().slice(0, 10), w = new Date(d).getUTCDay(); if (w % 6 && !onDay(m, s).open) out.push(s.slice(5)); } return out; };
+  assert.deepEqual(shut('xetra', 2026), ['01-01', '04-03', '04-06', '05-01', '12-24', '12-25', '12-31']);
+  assert.deepEqual(shut('euronext', 2027), ['01-01', '03-26', '03-29']);
+  assert.deepEqual(shut('lse', 2027), ['01-01', '03-26', '03-29', '05-03', '05-31', '08-30', '12-27', '12-28']);
+  assert.deepEqual(shut('us', 2026), ['01-01', '01-19', '02-16', '04-03', '05-25', '06-19', '07-03', '09-07', '11-26', '12-25']);
+  assert.deepEqual(shut('six', 2027), ['01-01', '03-26', '03-29', '05-06', '05-17', '12-24', '12-31']);
+  assert.equal(onDay('lse', '2026-12-31', { date: '2026-12-31', time: '13:00' }).open, true);
+  assert.equal(onDay('lse', '2026-12-31', { date: '2026-12-31', time: '13:30' }).open, false);
+  assert.equal(onDay('us', '2026-12-31').close, '22:00'); assert.equal(onDay('', '2026-12-31').open, null);
+  assert.equal(nextOpen('xetra', '2026-12-31'), '2027-01-04'); assert.equal(settles('us', '2026-12-31'), '2027-01-04'); assert.equal(settles('lse', '2026-12-31'), '2027-01-05');
+  assert.equal(marketOf('IBIS2'), 'xetra'); assert.deepEqual(germanNow(new Date('2026-12-31T23:30:00Z')), { date: '2027-01-01', time: '00:30' });
+});
+test('покупка после продажи', () => {
+  const items = [{ key: 'A', value: 1000, unit: 10, target: 50 }, { key: 'B', value: 1000, unit: 10, target: 50 }, { key: 'N', value: 500, unit: 50 }];
+  const p = buyAfterSale(items, { A: 40, N: 4 }, { cash: 200 }), by = Object.fromEntries(p.rows.map((x) => [x.key, x.units]));
+  assert.deepEqual(by, { N: 4, A: 50, B: 10 }); close(p.cashAfter, 0);
+  const same = buyAfterSale(items.map((x) => ({ ...x, target: undefined })), { A: 40 }, { cash: -100 });
+  assert.equal(same.rows[0].units, 30); assert.ok(same.cashAfter >= 0);
 });

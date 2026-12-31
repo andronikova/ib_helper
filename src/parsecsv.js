@@ -58,6 +58,7 @@ export function parseCsvStatement(text) {
         break;
       case 'Account Information':
         if (cells[0] === 'Base Currency' && /^[A-Z]{3}$/.test(cells[1])) r.base = cells[1];
+        if (cells[0] === 'Account Capabilities') r.cashAccount = /\bCash\b/.test(cells[1]);
         break;
       case 'Net Asset Value':
         if (head.rate) r.nav.twr = num(cells[0]);
@@ -117,6 +118,7 @@ export function parseCsvStatement(text) {
       case 'Financial Instrument Information':
         for (const s of at('Symbol').split(/,\s*/)) if (s) {
           r.names[s] = at('Description');
+          if (at('Listing Exch')) r.exch[s] = at('Listing Exch');
           if (/\bETF\b/.test(at('Type'))) r.types[s] = 'ETF';
         }
         break;

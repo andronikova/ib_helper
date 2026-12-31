@@ -5,6 +5,7 @@ Statement,Data,Period,"January 1, 2025 - December 31, 2025"
 Account Information,Header,Field Name,Field Value
 Account Information,Data,Name,Demo Person
 Account Information,Data,Account,U0000000
+Account Information,Data,Account Capabilities,Cash
 Account Information,Data,Base Currency,EUR
 Net Asset Value,Header,Asset Class,Prior Total,Current Long,Current Short,Current Total,Change
 Net Asset Value,Data,Cash ,1200,2350.4,0,2350.4,1150.4
@@ -92,12 +93,12 @@ Fees,Header,Subtitle,Currency,Date,Description,Amount
 Fees,Data,Other Fees,EUR,2025-06-03,Market data subscription for Jun 2025,-10.0
 Fees,Data,Total,,,,-10.0
 Financial Instrument Information,Header,Asset Category,Symbol,Description,Conid,Security ID,Listing Exch,Multiplier,Type,Code
-Financial Instrument Information,Data,Stocks,VWCE,VANGUARD FTSE ALL-WORLD ACC,10000001,XX0000000000,DEMO,1,ETF,
-Financial Instrument Information,Data,Stocks,AAPL,APPLE INC,10000002,XX0000000001,DEMO,1,COMMON,
-Financial Instrument Information,Data,Stocks,KO,COCA-COLA CO/THE,10000003,XX0000000002,DEMO,1,COMMON,
-Financial Instrument Information,Data,Stocks,MSFT,MICROSOFT CORP,10000004,XX0000000003,DEMO,1,COMMON,
-Financial Instrument Information,Data,Stocks,PFE,PFIZER INC,10000005,XX0000000004,DEMO,1,COMMON,
-Financial Instrument Information,Data,Stocks,INTC,INTEL CORP,10000006,XX0000000005,DEMO,1,COMMON,
-Financial Instrument Information,Data,Stocks,NVDA,NVIDIA CORP,10000007,XX0000000006,DEMO,1,COMMON,
+Financial Instrument Information,Data,Stocks,VWCE,VANGUARD FTSE ALL-WORLD ACC,10000001,XX0000000000,IBIS2,1,ETF,
+Financial Instrument Information,Data,Stocks,AAPL,APPLE INC,10000002,XX0000000001,NASDAQ,1,COMMON,
+Financial Instrument Information,Data,Stocks,KO,COCA-COLA CO/THE,10000003,XX0000000002,NYSE,1,COMMON,
+Financial Instrument Information,Data,Stocks,MSFT,MICROSOFT CORP,10000004,XX0000000003,NASDAQ,1,COMMON,
+Financial Instrument Information,Data,Stocks,PFE,PFIZER INC,10000005,XX0000000004,NYSE,1,COMMON,
+Financial Instrument Information,Data,Stocks,INTC,INTEL CORP,10000006,XX0000000005,NASDAQ,1,COMMON,
+Financial Instrument Information,Data,Stocks,NVDA,NVIDIA CORP,10000007,XX0000000006,NASDAQ,1,COMMON,
 Base Currency Exchange Rate,Header,Currency,Rate
 Base Currency Exchange Rate,Data,USD,0.909091

@@ -128,3 +128,21 @@ export function joinReports(list) {
     twr: twr.includes(null) ? null : (twr.reduce((a, x) => a * (1 + x / 100), 1) - 1) * 100,
   } };
 }
+
+/**
+ * Что купить после продажи. items — бумаги с целями в процентах (target) по нынешнему портфелю, sold: {тикер: штук}.
+ * Проданное без цели (бумага вне правил) выкупаем обратно, остальные деньги идут по правилам.
+ */
+export function buyAfterSale(items, sold, { cash, fractional = false, minTrade = 0 }) {
+  let money = cash;
+  const rows = [];
+  const left = items.map((i) => { const n = sold[i.key] || 0; money += n * i.unit; return { ...i, value: i.value - n * i.unit }; });
+  for (const i of left) if (i.target === undefined && sold[i.key]) {
+    const n = money >= sold[i.key] * i.unit - 0.005 ? sold[i.key] : Math.max(0, Math.floor(money / i.unit));
+    if (n) rows.push({ key: i.key, units: n, amount: n * i.unit, back: true });
+    money -= n * i.unit;
+  }
+  const active = left.filter((i) => i.target !== undefined);
+  const res = active.length && money > 0 ? rebalance(active, { cash: money, buyOnly: true, fractional, minTrade }) : { rows: [], cashAfter: money };
+  return { rows: rows.concat(res.rows.filter((x) => x.units > 1e-9)), cashAfter: res.cashAfter };
+}

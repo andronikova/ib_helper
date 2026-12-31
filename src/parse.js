@@ -2,6 +2,8 @@
 // Вход: страницы с кусочками текста и координатами. Выход: обычный объект с цифрами.
 // Структура разделов сверена с образцами на ibkrguides.com.
 
+import { isExchange } from './markets.js';
+
 const SECTIONS = [
   'Account Information', 'Account Summary', 'Net Asset Value', 'Change in NAV',
   'Mark-to-Market Performance Summary', 'Realized & Unrealized Performance Summary',
@@ -162,6 +164,8 @@ export function parseStatement(pages) {
   if (baseLine) r.base = baseLine.text.slice(-3);
   else warnings.push('Не нашлась основная валюта счёта, считаю, что это USD.');
 
+  const type = lines.find((l) => /^Account Capabilities\b/.test(l.text));
+  if (type) r.cashAccount = /\bCash\b/.test(type.text);
   for (const l of lines.slice(0, 25)) {
     const ds = l.text.match(/[A-Z][a-z]+ \d{1,2}, \d{4}/g);
     if (ds && parseDateWords(ds[0])) {
@@ -264,6 +268,8 @@ export function parseStatement(pages) {
         const [sym, name] = l.cells;
         for (const x of sym.text.split(/,\s*/)) if (x) {
           r.names[x] = name.text;
+          const code = l.cells.slice(2).flatMap((c) => c.text.split(' ')).find(isExchange);
+          if (code) r.exch[x] = code;
           if (/\bETF\b/.test(l.cells.slice(2).map((c) => c.text).join(' '))) r.types[x] = 'ETF';
         }
         break;
@@ -283,7 +289,7 @@ export function emptyReport(warnings = []) {
   return {
     kind: 'activity', warnings, base: 'USD', period: {}, nav: { rows: [], start: null, end: null, twr: null },
     change: [], positions: [], performance: [], mtm: [], deposits: [], dividends: [], pil: [], withholding: [],
-    interest: [], fees: [], trades: [], names: {}, types: {}, rates: {}, totals: {}, sections: [],
+    interest: [], fees: [], trades: [], names: {}, types: {}, exch: {}, cashAccount: null, rates: {}, totals: {}, sections: [],
   };
 }
 

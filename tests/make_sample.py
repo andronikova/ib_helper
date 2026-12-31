@@ -21,6 +21,7 @@ POS = [
     ('MSFT', 'MICROSOFT CORP', 'COMMON', 'USD', [('2024-07-02', 8, 455.30)], 484.90, 421.50, 8),
     ('PFE', 'PFIZER INC', 'COMMON', 'USD', [('2023-01-19', 120, 44.75)], 25.05, 26.53, 120),
 ]
+EXCH = {'VWCE': 'IBIS2', 'KO': 'NYSE', 'PFE': 'NYSE', 'AAPL': 'NASDAQ', 'MSFT': 'NASDAQ', 'INTC': 'NASDAQ', 'NVDA': 'NASDAQ'}
 f = lambda v, d=2: f'{v:,.{d}f}'
 r2 = lambda v: round(v + 1e-9, 2)
 
@@ -113,7 +114,7 @@ def build(name, lots=False, pct=False):
         t_.append([title, 'Header', *names]); t_.extend([title, *([] if x[0] in ('Total', 'SubTotal') and title in ('Open Positions', 'Trades') else ['Data']), *x] for x in rows)
     n = lambda v: repr(round(v, 9))
     sec('Statement', ['Field Name', 'Field Value'], [['BrokerName', 'Interactive Brokers Ireland Limited'], ['Title', 'Activity Statement'], ['Period', 'January 1, 2025 - December 31, 2025']])
-    sec('Account Information', ['Field Name', 'Field Value'], [['Name', 'Demo Person'], ['Account', 'U0000000'], ['Base Currency', 'EUR']])
+    sec('Account Information', ['Field Name', 'Field Value'], [['Name', 'Demo Person'], ['Account', 'U0000000'], ['Account Capabilities', 'Cash'], ['Base Currency', 'EUR']])
     sec('Net Asset Value', ['Asset Class', 'Prior Total', 'Current Long', 'Current Short', 'Current Total', 'Change'],
         [['Cash ', 1200, end_cash, 0, end_cash, end_cash - 1200], ['Stock', r2(start - 1200), stock, 0, stock, 0], ['Total', start, end, 0, end, 0]])
     sec('Net Asset Value', ['Time Weighted Rate of Return'], [['9.84%']])
@@ -155,7 +156,7 @@ def build(name, lots=False, pct=False):
     cash('Interest', 'EUR', interest)
     sec('Fees', ['Subtitle', 'Currency', 'Date', 'Description', 'Amount'], [['Other Fees', 'EUR', '2025-06-03', 'Market data subscription for Jun 2025', fee], ['Total', '', '', '', fee]])
     sec('Financial Instrument Information', ['Asset Category', 'Symbol', 'Description', 'Conid', 'Security ID', 'Listing Exch', 'Multiplier', 'Type', 'Code'],
-        [['Stocks', s, nm, 10000001 + i, 'XX000000000' + str(i), 'DEMO', 1, t, ''] for i, (s, nm, t, *_) in enumerate(POS + [('INTC', 'INTEL CORP', 'COMMON'), ('NVDA', 'NVIDIA CORP', 'COMMON')])])
+        [['Stocks', s, nm, 10000001 + i, 'XX000000000' + str(i), EXCH[s], 1, t, ''] for i, (s, nm, t, *_) in enumerate(POS + [('INTC', 'INTEL CORP', 'COMMON'), ('NVDA', 'NVIDIA CORP', 'COMMON')])])
     sec('Base Currency Exchange Rate', ['Currency', 'Rate'], [['USD', f(USD, 6)]])
     with open(os.path.join(OUT, name.replace('.pdf', '.csv')), 'w', newline='', encoding='utf-8-sig') as h:
         csv.writer(h).writerows(t_)
@@ -256,7 +257,7 @@ def build(name, lots=False, pct=False):
         d.text(xs[i], n, bold=True)
     d.nl(); d.line('Stocks')
     for i, (s, n, t, *_) in enumerate(POS + [('INTC', 'INTEL CORP', 'COMMON'), ('NVDA', 'NVIDIA CORP', 'COMMON')]):
-        for x, v in zip(xs, [s, n, str(10000001 + i), 'XX000000000' + str(i), 'DEMO', '1', t]):
+        for x, v in zip(xs, [s, n, str(10000001 + i), 'XX000000000' + str(i), EXCH[s], '1', t]):
             d.text(x, v)
         d.nl()
     d.title('Base Currency Exchange Rate')
