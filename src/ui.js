@@ -110,7 +110,7 @@ const say = (html) => { $('#setmsg').innerHTML = html; };
 async function loadSettings(f) {
   let next;
   try { next = importSettings(fromFile(await f.text())); } catch { say('<p class="note bad"><b>Это не файл настроек.</b> Нужен файл, который сохранила эта страница. Текущие настройки не изменились.</p>'); return; }
-  if (settings.rules && !confirm('Заменить настройки на этой странице теми, что в файле?')) return;
+  if (!blank() && !confirm('Заменить настройки на этой странице теми, что в файле?')) return;
   settings = next;
   try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* не страшно */ }
   say(`<p class="note ok">Настройки загружены из файла «${esc(f.name)}».${state.r ? '' : ' Теперь открой отчёт.'}</p>`);
@@ -119,6 +119,7 @@ async function loadSettings(f) {
 if (fromFolder === 'ok') say('<p class="note ok">Настройки взяты из файла рядом со страницей. Теперь открой отчёт.</p>');
 if (fromFolder === 'bad') say(`<p class="note bad">Файл <b>${FILE_NAME}</b> рядом со страницей не похож на файл настроек. Он не использован.</p>`);
 $('#setload').onclick = () => $('#setfile').click();
+addEventListener('click', (e) => { if (e.target.id === 'findset') $('#setfile').click(); });
 $('#setfile').onchange = (e) => { if (e.target.files[0]) loadSettings(e.target.files[0]); e.target.value = ''; };
 $('#setsave').onclick = () => {
   if (!settings.rules && !settings.de) { say('<p class="note">Сохранять пока нечего. Сначала открой свой отчёт и заполни вкладку «Ребалансировка» или «Зафиксировать прибыль».</p>'); return; }
@@ -404,6 +405,9 @@ function demoRules() {
   const vw = newNode('Весь мир', 60), tech = newNode('Технологии', 50), rest = newNode('Остальные', 50);
   return { rules: { cash: 5, kids: [vw, newNode('Отдельные акции', 40, [tech, rest])] }, assign: { VWCE: vw.id, AAPL: tech.id, MSFT: tech.id, KO: rest.id, PFE: rest.id } };
 }
+// Правил ещё нет и файла рядом нет: человек, скорее всего, ждал своих настроек.
+const blank = () => !settings.rules || leaves(settings.rules).every(({ n }) => n.w === '' && !n.tickers?.length);
+const noFile = () => !state.demo && !window.IB_HELPER_SETTINGS && blank();
 function viewReb(el) {
   const { s, hs, r } = state;
   const box = state.demo ? (state.box ||= { ...demoRules(), targets: {}, extra: [], reb: {} }) : settings;
@@ -426,7 +430,7 @@ function viewReb(el) {
   const opts = ends.map((x) => [x.n.id, path(x)]);
   el.innerHTML = `
     <div class="row"><label class="c"><input type="radio" name="mode" value="rules"${byRules ? ' checked' : ''}><span>По группам (мои правила)</span></label><label class="c" style="margin-left:12px"><input type="radio" name="mode" value="paper"${byRules ? '' : ' checked'}><span>По каждой бумаге</span></label></div>
-    ${byRules ? `<div class="card"><h2>Мои правила</h2>
+    ${byRules ? `<div class="card"><h2>Мои правила</h2>${noFile() ? `<div class="note"><b>Файл настроек не найден.</b> Поэтому здесь пустой шаблон. Если файл у тебя есть, выбери его: <button class="link" id="findset">Загрузить настройки</button><br>Чтобы он подключался сам, он должен лежать в одной папке со страницей и называться точно <b>${FILE_NAME}</b>.</div>` : ''}
       <p>Проценты считаются внутри своей группы. 50/50 и 1/1 значат одно и то же: поровну. Черта на полоске показывает, где должно быть.</p>
       <div class="scroll"><table class="tree"><tr><th>Группа</th><th>Должно быть</th><th class="l">Сейчас внутри группы</th><th>Станет</th><th></th></tr>
       ${rows.map(({ n, depth }) => `<tr><td style="padding-left:${depth * 22}px"><input type="text" data-name="${n.id}" value="${esc(n.name)}" placeholder="Впиши название" aria-label="Название группы"${depth ? '' : ' class="top0"'}></td><td><input type="number" min="0" step="any" data-w="${n.id}" value="${esc(n.w)}" placeholder="?" aria-label="Доля: ${esc(n.name || 'без названия')}"></td><td class="l"><div class="now"><span class="mini"><i data-bar="${n.id}"></i><u data-mark="${n.id}"></u></span><span data-now="${n.id}"></span></div></td><td data-then="${n.id}"></td><td><button class="link small" data-plus="${n.id}">+ часть</button><button class="link small" data-minus="${n.id}">убрать</button></td></tr>`).join('')}</table></div>
