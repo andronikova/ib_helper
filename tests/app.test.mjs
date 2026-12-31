@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { readPdf } from '../src/pdf.js';
 import { parseStatement, tail, toNumber } from '../src/parse.js';
-import { summarize, holdings, gainOnSale, planHarvest, rebalance } from '../src/calc.js';
+import { summarize, holdings, gainOnSale, rebalance } from '../src/calc.js';
+import { guessClass, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from '../src/germany.js';
 
 const load = async (f) => parseStatement(await readPdf(pdfjs, new Uint8Array(readFileSync(new URL(`fixtures/${f}`, import.meta.url)))));
 const close = (a, b, e = 0.02) => assert.ok(Math.abs(a - b) <= e, `${a} ≈ ${b}`);
@@ -35,15 +36,45 @@ test('прибыль при продаже: по партиям точно, бе
   close(gainOnSale(lot, 999), 3858);
 });
 
-test('план не выходит за остаток лимита', async () => {
-  const hs = holdings(await load('demo-lots.pdf'));
-  for (const left of [5, 100, 710, 2500, 1e6]) {
-    const plan = planHarvest(hs, left);
-    const g = Object.entries(plan).reduce((a, [k, n]) => a + gainOnSale(hs.find((h) => h.symbol === k), n), 0);
-    assert.ok(g <= left + 1e-6, `${g} > ${left}`);
+test('Германия: корзины, льгота для фондов, лимит', async () => {
+  const r = await load('demo.pdf'), s = summarize(r), cls = (x) => guessClass(r, x);
+  assert.equal(cls('VWCE'), 'equity'); assert.equal(cls('AAPL'), 'stock');
+  const y = taxYear(r, s, { cls });
+  close(y.stockGains, 629.55); close(y.stockLosses, -503.64);
+  close(taxable(y), 125.91 + 153.31 + 10.49); close(y.wht, 23.0);
+  close(room(y, 1000, 'stock'), 710.29); close(room(y, 1000, 'equity'), 710.29 / 0.7);
+  // убыток по акциям не уменьшает дивиденды и проценты
+  const loss = taxYear(r, s, { cls, stockLoss: 1000 });
+  close(taxable(loss), 163.8); close(room(loss, 1000, 'stock'), 836.2 + 874.09);
+  close(taxable(loss, [{ cls: 'equity', gain: 100 }]), 233.8);
+  close(taxable(loss, [{ cls: 'stock', gain: 874.09 }]), 163.8);
+  // убыток по фонду уменьшает всё, но только на 70%
+  close(taxable(y, [{ cls: 'equity', gain: -100 }]), 289.71 - 70);
+  // лимит выбран, но убыток по акциям ещё закрывает прибыль по акциям
+  close(room(loss, 100, 'stock'), 874.09); close(room(loss, 100, 'equity'), 0);
+});
+
+test('Германия: подбор продаж не добавляет налога', async () => {
+  const r = await load('demo-lots.pdf'), s = summarize(r), hs = holdings(r), cls = (x) => guessClass(r, x);
+  for (const stockLoss of [0, 1000]) for (const limit of [100, 1000, 2000, 1e6]) {
+    const y = taxYear(r, s, { cls, stockLoss }), plan = planSales(y, limit, hs, cls);
+    const extra = Object.entries(plan).map(([k, n]) => ({ cls: cls(k), gain: gainOnSale(hs.find((h) => h.symbol === k), n) }));
+    assert.ok(taxable(y, extra) <= Math.max(limit, taxable(y)) + 1e-3);
     assert.ok(!plan.PFE, 'убыточное не продаём');
-    if (left === 710) assert.ok(g > 600);
+    if (limit === 1000) assert.ok(taxable(y, extra) > 950, 'лимит почти использован');
   }
+});
+
+test('Германия: ставка налога и Vorabpauschale', async () => {
+  close(taxDue(1000, 0), 263.75); close(taxDue(1000, 0, 8), 278.19, 0.02); close(taxDue(1000, 0, 9), 279.95, 0.02);
+  close(taxDue(1000, 150), 105.5); assert.equal(taxDue(-5, 0), 0); assert.equal(taxDue(100, 100), 0);
+  const r = await load('demo.pdf'), cls = (x) => guessClass(r, x), v = vorabpauschale(r, cls);
+  close(v.gross, 100 * 128.5 * 0.0253 * 0.7); close(v.taxed, v.gross * 0.7);
+  assert.equal(vorabpauschale({ ...r, period: { from: '2025-01-01', to: '2025-06-30' } }, cls), null);
+  const flat = { ...r, mtm: r.mtm.map((m) => ({ ...m, p1: m.p0 })) };
+  assert.equal(vorabpauschale(flat, cls).gross, 0, 'без роста дохода нет');
+  const bought = { ...r, mtm: r.mtm.map((m) => (m.symbol === 'VWCE' ? { ...m, q0: 0 } : m)), trades: [{ symbol: 'VWCE', qty: 100, date: '2025-07-10' }] };
+  close(vorabpauschale(bought, cls).gross, v.gross * 6 / 12);
 });
 
 test('ребалансировка', () => {

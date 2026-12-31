@@ -57,22 +57,6 @@ export function gainOnSale(h, qty) {
 }
 export const hasLots = (h) => h.lots.length > 0 && Math.abs(sum(h.lots, (l) => l.qty) - h.qty) < 1e-6 * Math.max(1, h.qty);
 
-/** Сколько чего продать, чтобы прибыль уложилась в остаток лимита. Сначала бумаги с самым большим ростом: так продавать приходится меньше. */
-export function planHarvest(hs, left) {
-  const plan = {};
-  const order = hs.filter((h) => h.qty > 0 && h.pnlBase > 0).sort((a, b) => b.pnlBase / b.valueBase - a.pnlBase / a.valueBase);
-  for (const h of order) {
-    if (left <= 0.5) break;
-    let best = gainOnSale(h, h.qty) <= left ? h.qty : 0;
-    if (!best) for (let n = Math.min(200000, Math.floor(h.qty)); n >= 1; n--) {
-      const g = gainOnSale(h, n);
-      if (g > 0 && g <= left) { best = n; break; }
-    }
-    if (best) { plan[h.symbol] = best; left -= gainOnSale(h, best); }
-  }
-  return plan;
-}
-
 /**
  * items: [{key, value, unit, target}] — стоимость и цена штуки в основной валюте, target в процентах.
  * Остаток до 100% — это наличные.

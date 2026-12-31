@@ -2,7 +2,8 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as pdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import { readPdf } from './pdf.js';
 import { parseStatement } from './parse.js';
-import { summarize, holdings, gainOnSale, hasLots, planHarvest, rebalance } from './calc.js';
+import { summarize, holdings, gainOnSale, hasLots, rebalance } from './calc.js';
+import { CLASSES, guessClass, dividendsBySymbol, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from './germany.js';
 import DEMO from 'demo-pdf';
 
 globalThis.pdfjsWorker = pdfWorker; // разбор идёт в этой же странице, отдельный файл не нужен
@@ -60,7 +61,7 @@ async function open(bytes, demo = false) {
     if (r.kind !== 'activity') return fail(...OTHER[r.kind]);
     if (r.nav.end === null && !r.positions.length) return fail('Не получилось прочитать отчёт', 'Файл похож на Activity Statement, но в нём не нашлись ни стоимость счёта, ни бумаги.');
     base = r.base;
-    Object.assign(state, { r, s: summarize(r), hs: holdings(r), demo, tab: 'sum' });
+    Object.assign(state, { r, s: summarize(r), hs: holdings(r), demo, tab: 'sum', cls: {} });
     $('#error').innerHTML = ''; $('#welcome').hidden = true;
     render(); scrollTo(0, 0);
   } catch (e) {
@@ -184,83 +185,128 @@ function viewPos(el) {
 
 // ---------- Дивиденды и расходы ----------
 function viewDiv(el) {
-  const { r, s } = state, by = {};
-  const add = (list, k) => list.forEach((x) => {
-    const sym = x.text.match(/^(.+?)\s*\(/)?.[1] || 'Прочее', rate = r.rates[x.currency];
-    if (rate === undefined) return;
-    (by[sym] ||= { got: 0, tax: 0 })[k] += x.amount * rate;
-  });
-  add(r.dividends, 'got'); add(r.pil, 'got'); add(r.withholding, 'tax');
+  const { r, s } = state, by = dividendsBySymbol(r);
   const rows = Object.entries(by).sort((a, b) => b[1].got - a[1].got);
   const costs = s.parts.filter((p) => /Fees|Commissions|Transaction|Sales Tax/i.test(p.label) && p.value), costSum = costs.reduce((a, p) => a + p.value, 0);
   el.innerHTML = `
     <div class="card"><h2>Дивиденды</h2>${s.dividends || rows.length ? `<p>Компании начислили <b>${cur(s.dividends, base, 2)}</b>. Налога сразу удержали <b>${cur(Math.abs(s.withholding), base, 2)}</b>. На счёт пришло <b>${cur(s.dividends + s.withholding, base, 2)}</b>.</p>
       ${rows.length ? `<div class="scroll"><table><tr><th>Кто заплатил</th><th>Начислено</th><th>Удержан налог</th><th>Ставка</th></tr>${rows.map(([k, v]) => `<tr><td><b>${esc(k)}</b><small>${esc(nameOf(k))}</small></td><td>${cur(v.got, base, 2)}</td><td>${cur(v.tax, base, 2)}</td><td>${v.got > 0 ? pct((-v.tax / v.got) * 100, 0) : ''}</td></tr>`).join('')}</table></div>` : ''}
-      <p class="small muted">Удержанный налог часто можно зачесть в декларации своей страны. Суммы по бумагам пересчитаны по курсу на конец периода, поэтому могут немного отличаться от общего итога.</p>` : '<p>За этот период дивидендов не было.</p>'}</div>
+      <p class="small muted">Налог, удержанный за границей с акций, в Германии можно зачесть в декларации: до 15% от дивидендов. Суммы по бумагам пересчитаны по курсу на конец периода, поэтому могут немного отличаться от общего итога.</p>` : '<p>За этот период дивидендов не было.</p>'}</div>
     <div class="card"><h2>Проценты</h2><p>${s.interest > 0 ? `Брокер заплатил тебе <b>${cur(s.interest, base, 2)}</b> за свободные деньги на счёте.` : s.interest < 0 ? `Ты платишь брокеру за заём: <b>${cur(-s.interest, base, 2)}</b>. Такое бывает, если покупать бумаг больше, чем есть денег.` : 'За этот период процентов не было.'}</p></div>
     <div class="card"><h2>Во что обошёлся брокер</h2>${costs.length ? `<div class="scroll"><table>${costs.map((p) => { const x = partOf(p.label); return `<tr><td>${x ? x[1] : esc(p.label)}</td><td>${signed(p.value, base, 2)}</td></tr>`; }).join('')}<tr class="sum"><td>Итого</td><td>${signed(costSum, base, 2)}</td></tr></table></div>` : '<p>Комиссий и сборов в отчёте нет.</p>'}</div>`;
 }
 
-// ---------- Зафиксировать прибыль ----------
+// ---------- Зафиксировать прибыль (Германия) ----------
+const classOf = (sym) => (state.demo ? state.cls ||= {} : settings.cls ||= {})[sym] || guessClass(state.r, sym);
 function viewTax(el) {
   const { r, s, hs } = state;
-  const t = { limit: '', cur: base, rate: '', div: true, int: true, ...(settings.tax || {}) };
+  const t = { married: false, church: 0, other: '', stockLoss: '', otherLoss: '', rate: '', ...(state.demo ? {} : settings.de) };
   const list = hs.filter((h) => h.qty > 0 && h.unit).sort((a, b) => b.pnlBase - a.pnlBase);
   const lots = list.length > 0 && list.every(hasLots);
-  const curs = [...new Set([base, 'EUR', 'USD', 'GBP', 'CHF', 'PLN', t.cur])];
+  const year = +(r.period.to || '').slice(0, 4), prev = year - 1;
+  const saved = state.demo ? null : settings.vorab?.[prev];
+  const savedOk = saved && saved.base === base;
+  const money = (n, id, v, hint = '0') => `<label class="f">${n}<input type="number" id="${id}" min="0" step="any" value="${esc(v)}" placeholder="${hint}"></label>`;
+  const symbols = [...new Set([...hs, ...r.performance.filter((x) => x.asset !== 'Forex' && x.realized)].map((x) => x.symbol).concat(Object.keys(dividendsBySymbol(r))))].filter((x) => x !== 'Прочее');
+  const hadFunds = () => r.mtm.some((m) => m.q0 > 0 && CLASSES[classOf(m.symbol)].fund);
   el.innerHTML = `
-    <div class="card"><h2>Сколько прибыли можно взять без налога</h2>
-      <p>Во многих странах часть дохода за год не облагается налогом. Если лимит ещё не выбран, можно продать часть подорожавших бумаг и взять прибыль без налога. Неиспользованный лимит обычно сгорает в конце налогового года.</p>
-      <div><label class="f">Лимит на год<input type="number" id="limit" min="0" step="any" value="${esc(t.limit)}" placeholder="1000"></label>
-      <label class="f">Валюта лимита<select id="lcur">${curs.map((c) => `<option${c === t.cur ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
-      <label class="f" id="lratebox">Сколько ${esc(base)} в единице валюты<input type="number" id="lrate" min="0" step="any" value="${esc(t.rate)}"></label></div>
-      <div class="row"><button data-limit="1000">Германия: 1 000 €</button><button data-limit="2000">Германия, супруги вместе: 2 000 €</button></div>
-      <label class="c"><input type="checkbox" id="ldiv"${t.div ? ' checked' : ''}><span>Дивиденды тоже расходуют лимит (в Германии да)</span></label>
-      <label class="c"><input type="checkbox" id="lint"${t.int ? ' checked' : ''}><span>Проценты тоже расходуют лимит (в Германии да)</span></label>
-      <p class="small muted">Для другой страны узнай свой лимит и впиши его. Если часть лимита уже занята в другом банке, вычти её.</p></div>
-    <div class="card" id="used"></div>
+    <div class="card"><h2>Твой лимит в Германии</h2>
+      <p>Каждый год <b>1 000 €</b> дохода от вложений не облагаются налогом (Sparerpauschbetrag). У супругов с общей декларацией <b>2 000 €</b>. Сюда идут прибыль от продаж, дивиденды и проценты. Остаток не переносится на следующий год.</p>
+      <div><label class="f">Кто подаёт декларацию<select id="married" style="width:auto"><option value="">Только я: 1 000 €</option><option value="1"${t.married ? ' selected' : ''}>С супругом: 2 000 €</option></select></label>
+      ${money('Уже занято в других банках, €', 'other', t.other)}
+      <label class="f">Церковный налог<select id="church" style="width:auto">${[[0, 'Не плачу'], [8, '8% (Бавария, Баден-Вюртемберг)'], [9, '9% (остальные земли)']].map(([v, n]) => `<option value="${v}"${+t.church === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+      ${base === 'EUR' || r.rates.EUR ? '' : money(`Сколько ${esc(base)} в 1 €`, 'rate', t.rate, '')}</div>
+      <details><summary>Убытки прошлых лет и Vorabpauschale</summary>
+        <p class="small muted" style="margin-top:8px">Убытки берутся из письма налоговой (Verlustfeststellungsbescheid). Если его нет, оставь пусто.</p>
+        <div>${money(`Убыток по акциям, ${esc(base)}`, 'stockLoss', t.stockLoss)}${money(`Прочий убыток, ${esc(base)}`, 'otherLoss', t.otherLoss)}
+        ${money(`Vorabpauschale за ${prev} после льготы, ${esc(base)}`, 'vorab', savedOk ? Math.round(saved.taxed * 100) / 100 : '')}</div>
+        <p class="small muted">Vorabpauschale это доход, который налоговая приписывает фондам, даже если ты их не продаёшь. За ${prev} год он засчитывается в начале ${year} года. Чтобы его посчитать, открой здесь годовой отчёт за ${prev} год: сумма запомнится.</p></details></div>
+    <div class="card"><h2>Что это за бумаги</h2>
+      <p>От вида бумаги зависит налог. У фонда акций облагается только 70% дохода. Вид угадан по названию, <b>проверь его</b>: у фонда он указан в описании как Aktienfonds или Mischfonds.</p>
+      <div class="scroll"><table><tr><th>Бумага</th><th class="l">Вид</th></tr>${symbols.map((x) => `<tr><td><b>${esc(x)}</b><small>${esc(nameOf(x))}</small></td><td class="l"><select style="width:auto;max-width:100%" data-cls="${esc(x)}" aria-label="Вид бумаги ${esc(x)}">${Object.entries(CLASSES).map(([k, c]) => `<option value="${k}"${classOf(x) === k ? ' selected' : ''}>${c.name}</option>`).join('')}</select></td></tr>`).join('')}</table></div></div>
+    <div class="card" id="used" aria-live="polite"></div>
     <div class="card"><h2>Что продать</h2>
       <div class="row"><button class="primary" id="auto">Подобрать за меня</button><button id="clear">Очистить</button></div>
       <p class="small muted">Подбор начинает с бумаг, которые выросли сильнее всего: так продавать нужно меньше. Количество можно поменять.</p>
       <div class="scroll"><table><tr><th>Бумага</th><th>Есть, штук</th><th>Прибыль, если продать всё</th><th>Продать, штук</th><th>Получишь деньгами</th><th>Из них прибыль</th></tr>
       ${list.map((h, i) => `<tr><td><b>${esc(h.symbol)}</b><small>${esc(h.name)}</small></td><td>${num(h.qty)}</td><td>${signed(h.pnlBase)}</td><td><input type="number" min="0" max="${h.qty}" step="any" data-sell="${i}" aria-label="Сколько продать ${esc(h.symbol)}"></td><td data-money="${i}"></td><td data-gain="${i}"></td></tr>`).join('')}</table></div>
       <div id="result" aria-live="polite"></div></div>
+    <div class="card" id="nextv"></div>
     <div class="card"><h2>Прежде чем продавать</h2><ul>
-      <li>${lots ? 'Прибыль посчитана по отдельным покупкам: первыми продаются самые старые (правило FIFO).' : '<b>Прибыль здесь примерная.</b> В отчёте только средняя цена покупки, а налог чаще считают от самых старых покупок (правило FIFO), и они могли быть дешевле. Если бумага куплена в несколько приёмов, настоящая прибыль может оказаться заметно больше. Перед продажей проверь её в приложении IBKR.'}</li>
-      <li>Цены взяты на ${day(r.period.to)}. Сегодня они уже другие. Продажи после этой даты сюда не попали.</li>
-      <li>Если бумага нравится, её обычно можно сразу купить обратно: новая цена покупки будет выше, и налог в будущем меньше. В некоторых странах для этого есть ограничения, проверь свои.</li>
-      <li>Налоговая может считать иначе: брать курс валют на день каждой сделки, отдельно учитывать убытки по акциям, давать льготу для фондов.</li>
-      <li>Комиссия за новые продажи не учтена.</li></ul></div>`;
-  let left = 0;
+      <li><b>Считается день сделки.</b> Чтобы продажа попала в этот год, она должна исполниться до конца декабря. Xetra 31 декабря закрыта, американские биржи обычно работают.</li>
+      <li>${lots ? 'Прибыль посчитана по отдельным покупкам: первыми продаются самые старые (правило FIFO). Так же считает налоговая.' : '<b>Прибыль здесь примерная.</b> В отчёте только средняя цена покупки, а в Германии первыми считаются проданными самые старые покупки (правило FIFO). Они могли быть дешевле, и тогда прибыль больше.'}</li>
+      <li>Налоговая переводит покупку и продажу в евро по курсу дня каждой сделки. У бумаг в долларах прибыль в евро может заметно отличаться.</li>
+      <li>Проданное можно купить обратно, чтобы новая цена покупки была выше. Сначала дождись продажи, потом покупай: встречные заявки самому себе запрещены.</li>
+      <li>Если за фонд уже засчитывалась Vorabpauschale, при продаже она вычитается из прибыли. Здесь это не учтено, поэтому настоящий доход может быть чуть меньше.</li>
+      <li>Цены взяты на ${day(r.period.to)}. Более поздние сделки и комиссия за новые продажи не учтены.</li></ul></div>
+    <div class="card" id="decl"></div>`;
+  let y, limit = 0;
   const calc = () => {
-    Object.assign(t, { limit: $('#limit').value, cur: $('#lcur').value, rate: $('#lrate').value, div: $('#ldiv').checked, int: $('#lint').checked });
-    settings.tax = t; save();
-    const known = r.rates[t.cur];
-    $('#lratebox').hidden = known !== undefined; $('#lratebox').style.display = known !== undefined ? 'none' : '';
-    const rate = known ?? val($('#lrate')), limit = val($('#limit')) * rate;
-    const used = s.realized + (t.div ? s.dividends : 0) + (t.int ? s.interest : 0);
-    left = limit - used;
-    const line = (n, v) => `<tr><td>${n}</td><td>${signed(v, base, 2)}</td></tr>`;
-    $('#used').innerHTML = `<h2>Сколько лимита осталось</h2>${!limit ? `<p>${val($('#limit')) ? `Впиши курс ${esc(t.cur)}, чтобы посчитать.` : 'Впиши свой лимит выше.'}</p>` : left > 0 ? `<p class="lead">Можно взять ещё <b>${cur(left)}</b> прибыли.</p>` : `<p class="lead">Лимит уже выбран${left < -0.5 ? `, доход больше него на <b>${cur(-left)}</b>` : ''}.</p>${list.some((h) => h.pnlBase < 0) ? '<p>Доход за год можно уменьшить, если продать бумаги в минусе. Можно ли зачесть такой убыток, зависит от страны.</p>' : ''}`}
-      ${limit ? `<div class="meter${left < 0 ? ' over' : ''}"><i style="width:${Math.max(0, Math.min(100, (used / limit) * 100))}%"></i></div>` : ''}
-      <div class="scroll"><table>${line('Уже зафиксировано на продажах', s.realized)}${t.div ? line('Дивиденды до налога', s.dividends) : ''}${t.int ? line('Проценты', s.interest) : ''}<tr class="sum"><td>Всего дохода за период отчёта</td><td>${signed(used, base, 2)}</td></tr></table></div>
-      ${Math.abs(s.realizedForex) >= 1 ? `<p class="small muted">Результат обмена валют (${signed(s.realizedForex)}) не включён: его облагают по отдельным правилам.</p>` : ''}
-      ${r.period.from && r.period.from.slice(5) !== '01-01' ? '<p class="note">Отчёт начинается не с 1 января. Лимит обычно считают за весь налоговый год, поэтому нужен отчёт с его начала.</p>' : ''}`;
-    let money = 0, gain = 0, over = false;
+    Object.assign(t, { married: !!$('#married').value, church: +$('#church').value, other: $('#other').value, stockLoss: $('#stockLoss').value, otherLoss: $('#otherLoss').value, rate: $('#rate')?.value || '' });
+    if (!state.demo) { settings.de = t; save(); }
+    const eur = r.rates.EUR ?? val($('#rate'));
+    y = taxYear(r, s, { cls: classOf, vorab: val($('#vorab')), stockLoss: val($('#stockLoss')), otherLoss: val($('#otherLoss')) });
+    limit = Math.max(0, (t.married ? 2000 : 1000) - val($('#other'))) * eur;
+    const now = taxable(y), left = limit - now;
+    const line = (n, v, small = '') => (Math.abs(v) < 0.005 ? '' : `<tr><td>${n}${small ? `<small>${small}</small>` : ''}</td><td>${signed(v, base, 2)}</td></tr>`);
+    const rs = room(y, limit, 'stock'), rf = room(y, limit, 'equity');
+    const vat = $('#vorab').value === '' && hadFunds();
+    $('#used').innerHTML = `<h2>Сколько лимита осталось в ${year}</h2>
+      ${!eur ? '<p class="note">Впиши курс евро выше, чтобы посчитать.</p>' : left > 0.5 ? `<p class="lead">Из лимита свободно ещё <b>${cur(left)}</b>.</p><p>Без налога можно взять до <b>${cur(rs)}</b> прибыли на акциях или до <b>${cur(rf)}</b> на фондах акций.</p>`
+    : `<p class="lead">Лимит уже выбран.</p><p>${now - limit > 0.5 ? `Сверх лимита: <b>${cur(now - limit)}</b>. Налог с этого примерно <b>${cur(taxDue(now - limit, y.wht, t.church))}</b>.` : ''}${rs > 0.5 ? ` Но на акциях можно взять ещё <b>${cur(rs)}</b> прибыли: её закроет убыток по акциям.` : ''}</p>`}
+      ${limit ? `<div class="meter${left < 0 ? ' over' : ''}"><i style="width:${Math.max(0, Math.min(100, (now / limit) * 100))}%"></i></div>` : ''}
+      <div class="scroll"><table>
+      ${line('Продажа акций', Math.max(0, y.stock), val($('#stockLoss')) ? 'За вычетом убытка прошлых лет' : '')}
+      ${line('Продажа фондов и прочего', y.restTaxed, 'После льготы для фондов')}
+      ${line('Дивиденды акций', y.divStock, 'До вычета удержанного налога')}${line('Выплаты фондов', y.divFundTaxed, 'После льготы для фондов')}
+      ${line('Проценты', y.interest)}${line('Vorabpauschale', y.vorab)}${line('Прочий убыток прошлых лет', -y.otherLoss)}
+      <tr class="sum"><td>Облагаемый доход</td><td>${signed(now, base, 2)}</td></tr></table></div>
+      ${y.stock < -0.5 ? `<p class="note">По акциям убыток <b>${cur(-y.stock)}</b>. В Германии он уменьшает только прибыль от акций, но не дивиденды, проценты и фонды. Неиспользованный убыток переносится на следующий год.</p>` : ''}
+      ${vat ? `<p class="note"><b>Не хватает Vorabpauschale за ${prev} год.</b> У тебя уже были фонды в начале ${year} года, и часть лимита могла уйти на неё. Открой здесь годовой отчёт (Annual) за ${prev} год, и сумма появится сама.</p>` : ''}
+      ${Math.abs(s.realizedForex) >= 1 ? `<p class="small muted">Результат обмена валют (${signed(s.realizedForex)}) не включён: для него свои правила.</p>` : ''}
+      ${r.period.from?.slice(5) !== '01-01' ? '<p class="note">Отчёт начинается не с 1 января. Лимит считается за весь год, поэтому нужен отчёт с 1 января.</p>' : ''}`;
+    let cash = 0, gain = 0, over = false; const extra = [];
     list.forEach((h, i) => {
-      const inp = $(`[data-sell="${i}"]`), n = val(inp), g = gainOnSale(h, n), m = Math.min(n, h.qty) * h.unit;
+      const inp = $(`[data-sell="${i}"]`), n = Math.max(0, val(inp)), g = gainOnSale(h, n), m = Math.min(n, h.qty) * h.unit;
       if (n > h.qty) over = true;
       inp.setAttribute('aria-invalid', n > h.qty);
       $(`[data-money="${i}"]`).textContent = n > 0 ? cur(m) : ''; $(`[data-gain="${i}"]`).textContent = n > 0 ? signed(g) : '';
-      if (n > 0) { money += m; gain += g; }
+      if (n > 0) { cash += m; gain += g; extra.push({ cls: classOf(h.symbol), gain: g }); }
     });
-    $('#result').innerHTML = !money ? '' : `${over ? '<p class="note bad">Указано больше штук, чем есть. Посчитано по тому, что есть.</p>' : ''}<p class="note ${limit && gain > left + 0.5 ? 'bad' : 'ok'}">Получишь примерно <b>${cur(money)}</b>, из них прибыль <b>${signed(gain)}</b>. ${!limit ? '' : gain > left + 0.5 ? `Это больше остатка лимита на <b>${cur(gain - Math.max(0, left))}</b>. С этой части может понадобиться заплатить налог.` : `Это укладывается в лимит, останется ещё ${cur(left - gain)}.`}</p>${lots ? '' : '<p class="note"><b>Это оценка по средней цене.</b> Если бумага куплена в несколько приёмов, настоящая прибыль может быть больше и выйти за лимит. Проверь её в IBKR перед продажей.</p>'}`;
+    const after = taxable(y, extra), due = (v) => taxDue(v - limit, y.wht, t.church), more = due(after) - due(now);
+    $('#result').innerHTML = !cash ? '' : `${over ? '<p class="note bad">Указано больше штук, чем есть. Посчитано по тому, что есть.</p>' : ''}
+      <p class="note ${after > Math.max(limit, now) + 0.5 ? 'bad' : 'ok'}">Получишь примерно <b>${cur(cash)}</b>, из них ${gain >= 0 ? 'прибыль' : 'убыток'} <b>${cur(Math.abs(gain))}</b>. ${!eur ? '' : after > Math.max(limit, now) + 0.5 ? `Облагаемый доход выйдет за лимит на <b>${cur(after - limit)}</b>. ${more > 0.5 ? `Налога прибавится примерно <b>${cur(more)}</b>.` : 'Налога почти не прибавится: его закроет налог, уже удержанный за границей.'}` : after <= limit ? `Это укладывается в лимит, свободно останется ${cur(limit - after)}.` : 'Налога от этого не прибавится.'}</p>
+      ${lots ? '' : '<p class="note"><b>Это оценка по средней цене.</b> Если бумага куплена в несколько приёмов, настоящая прибыль может быть больше и выйти за лимит. Проверь её в IBKR перед продажей.</p>'}`;
+    const v = vorabpauschale(r, classOf), nv = $('#nextv');
+    nv.hidden = !v || (!v.rows.length && !v.missing.length);
+    if (!nv.hidden) {
+      if (!state.demo && !v.missing.length) { (settings.vorab ||= {})[v.year] = { gross: v.gross, taxed: v.taxed, base }; save(); }
+      nv.innerHTML = `<h2>Vorabpauschale за ${v.year} год</h2><p>Она засчитается в начале ${v.year + 1} года и займёт примерно <b>${cur(v.taxed)}</b> нового лимита (до льготы ${cur(v.gross, base, 2)}). Продавать для этого ничего не нужно.</p>
+        ${v.missing.length ? `<p class="note">Не хватило данных для ${v.missing.map(esc).join(', ')}: в отчёте нет цены на начало года или покупок. Сумма неполная.</p>` : state.demo ? '' : `<p class="small muted">Сумма запомнилась и подставится, когда ты откроешь отчёт за ${v.year + 1} год.</p>`}`;
+    }
+    const dl = (n, v2, h = '') => (Math.abs(v2) < 0.005 ? '' : `<tr><td>${n}${h ? `<small>${h}</small>` : ''}</td><td>${cur(v2, base, 2)}</td></tr>`);
+    const gross = savedOk && $('#vorab').value !== '' ? saved.gross : 0;
+    $('#decl').innerHTML = `<h2>Что внести в декларацию</h2>
+      <p>IBKR не удерживает немецкий налог и не принимает Freistellungsauftrag. Поэтому доход нужно указать самостоятельно, а лимит засчитает налоговая. Это черновик для сверки, а не готовая декларация: точные суммы в евро считаются по курсу дня каждой операции.</p>
+      <div class="scroll"><table><tr><th>Anlage KAP</th><th>${esc(base)}</th></tr>
+      ${dl('Дивиденды и проценты', y.divStock + y.interest)}${dl('Прибыль от продажи акций', y.stockGains, 'Без убытков')}${dl('Убыток от продажи акций', y.stockLosses, 'Указывается отдельно')}${dl('Прочие продажи', y.otherSales)}
+      ${dl('Иностранный налог к зачёту', y.wht, 'Не больше 15% от дивидендов. Уменьшает налог, но не доход')}
+      </table><table style="margin-top:12px"><tr><th>Anlage KAP-INV (фонды), до льготы</th><th>${esc(base)}</th></tr>
+      ${dl('Выплаты фондов', y.divFund)}${dl('Результат продажи фондов', y.fundSales)}${dl(`Vorabpauschale за ${prev}`, gross)}
+      ${Math.abs(y.divFund) + Math.abs(y.fundSales) + gross < 0.005 ? '<tr><td>Нечего указывать</td><td></td></tr>' : ''}</table></div>
+      <p class="small muted" style="margin-top:12px">Номера строк меняются от года к году, поэтому смотри их в форме ELSTER. Комиссии за сделки уже учтены в прибыли, а прочие сборы и проценты за заём вычесть нельзя.</p>`;
   };
-  $$('[data-limit]', el).forEach((b) => { b.onclick = () => { $('#limit').value = b.dataset.limit; $('#lcur').value = 'EUR'; $('#ldiv').checked = $('#lint').checked = true; calc(); }; });
+  $('#vorab').onchange = (e) => {
+    if (state.demo) return;
+    settings.vorab ||= {};
+    if (e.target.value === '') delete settings.vorab[prev]; else settings.vorab[prev] = { taxed: val(e.target), gross: 0, base };
+    save();
+  };
+  $$('[data-cls]', el).forEach((x) => { x.onchange = () => { (state.demo ? state.cls : settings.cls)[x.dataset.cls] = x.value; calc(); }; });
   $('#auto').onclick = () => {
-    if (left <= 0) { $('#result').innerHTML = '<p class="note">Сначала впиши лимит. Если он уже выбран, продать без налога больше не получится.</p>'; return; }
-    const plan = planHarvest(list, left); list.forEach((h, i) => { $(`[data-sell="${i}"]`).value = plan[h.symbol] || ''; }); calc();
-    if (!Object.keys(plan).length) $('#result').innerHTML = '<p class="note">Подходящих продаж нет: либо нет бумаг в плюсе, либо прибыль даже с одной штуки больше остатка.</p>';
+    const plan = limit ? planSales(y, limit, list, classOf) : {};
+    list.forEach((h, i) => { $(`[data-sell="${i}"]`).value = plan[h.symbol] || ''; }); calc();
+    if (!Object.keys(plan).length) $('#result').innerHTML = '<p class="note">Продать без налога сейчас нечего: лимит уже выбран, нет бумаг в плюсе или прибыль даже с одной штуки больше остатка.</p>';
   };
   $('#clear').onclick = () => { $$('[data-sell]').forEach((i) => { i.value = ''; }); calc(); };
   el.oninput = calc; calc();
@@ -342,6 +388,7 @@ const GUIDE = `
     <p>Для этой страницы нужен один вид отчёта: <b>Activity Statement</b>. Меняется только период.</p>
     <div class="scroll"><table class="guide"><tr><th>Что ты хочешь</th><th class="l">Какой период выбрать</th></tr>
       <tr><td><b>Зафиксировать прибыль в этом году</b></td><td class="l"><b>Custom Date Range</b>: с 1 января по последний доступный день</td></tr>
+      <tr><td><b>Посчитать Vorabpauschale</b> (если есть фонды)</td><td class="l"><b>Annual</b> за прошлый год. Открой его первым: сумма запомнится для этого года</td></tr>
       <tr><td><b>Сделать ребалансировку</b></td><td class="l">Любой период, который кончается последним доступным днём. Подойдёт тот же файл</td></tr>
       <tr><td><b>Увидеть итоги прошлого года</b></td><td class="l"><b>Annual</b> и нужный год</td></tr>
     </table></div>
@@ -379,13 +426,16 @@ const DICT = [
   ['Payment in Lieu', 'Замена дивиденду. Бывает, когда твои акции одолжены другому.'],
   ['S/T и L/T', 'Короткий и длинный срок владения. Граница в один год важна для налогов США, в других странах правила свои.'],
   ['FIFO', '«Первым пришёл, первым ушёл». При продаже считается, что сначала продаются самые старые покупки.'],
-  ['Лимит без налога', 'Доход за год, с которого не нужно платить налог. В Германии он называется Sparerpauschbetrag.'],
+  ['Лимит без налога', 'Доход за год, с которого не нужно платить налог. В Германии это Sparerpauschbetrag: 1 000 € или 2 000 € на супругов.'],
+  ['Abgeltungsteuer', 'Налог на доход от вложений в Германии: 25%, плюс Soli, всего 26,375%. С церковным налогом около 28%.'],
+  ['Teilfreistellung', 'Льгота для фондов. У фонда акций 30% дохода не облагается, у смешанного 15%. Убыток уменьшается так же.'],
+  ['Vorabpauschale', 'Доход, который налоговая приписывает фонду каждый год, даже если ты его не продаёшь. При продаже он вычитается из прибыли.'],
   ['Ребалансировка', 'Продать немного того, что разрослось, и докупить того, чего стало мало, чтобы вернуть свои проценты.'],
   ['ETF', 'Фонд. Покупая одну штуку, ты покупаешь понемногу сразу много компаний.'],
   ['Forex', 'Обмен валют. IBKR показывает его отдельной строкой рядом с бумагами.'],
 ];
 function viewDict(el) {
   el.innerHTML = `<div class="card"><h2>Слова из отчёта</h2><dl>${DICT.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></div>
-    <div class="card"><h2>Что запоминает эта страница</h2><p>Сам отчёт не сохраняется: закроешь вкладку, и его здесь больше нет. В браузере на этом компьютере остаются только лимит, проценты для ребалансировки, тикеры к ним и цены бумаг, которых ещё нет в портфеле.</p><button id="forget">Стереть и это</button> <span id="forgot" role="status"></span></div>`;
+    <div class="card"><h2>Что запоминает эта страница</h2><p>Сам отчёт не сохраняется: закроешь вкладку, и его здесь больше нет. В браузере на этом компьютере остаются только налоговые настройки (лимит, убытки прошлых лет, Vorabpauschale), виды бумаг, проценты для ребалансировки, тикеры к ним и цены бумаг, которых ещё нет в портфеле.</p><button id="forget">Стереть и это</button> <span id="forgot" role="status"></span></div>`;
   $('#forget').onclick = () => { settings = {}; state.extra = undefined; try { localStorage.removeItem(KEY); } catch { /* пусто */ } $('#forgot').textContent = 'Стёрто.'; };
 }

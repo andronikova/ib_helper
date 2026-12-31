@@ -228,7 +228,7 @@ export function parseStatement(pages) {
         if (/^Total\b/.test(text)) break;
         const t = tail(text, 9);
         if (t && asset && near((t.nums[4] || 0) + (t.nums[5] || 0) + (t.nums[6] || 0) + (t.nums[7] || 0), t.nums[8] || 0)) {
-          r.mtm.push({ symbol: t.label || prev, asset, total: t.nums[8] || 0 });
+          r.mtm.push({ symbol: t.label || prev, asset, total: t.nums[8] || 0, q0: t.nums[0] || 0, q1: t.nums[1] || 0, p0: t.nums[2], p1: t.nums[3] });
         }
         break;
       }
