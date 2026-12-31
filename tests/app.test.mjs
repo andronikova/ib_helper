@@ -7,7 +7,7 @@ import { parseStatement, tail, toNumber } from '../src/parse.js';
 import { summarize, holdings, gainOnSale, rebalance } from '../src/calc.js';
 import { guessClass, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from '../src/germany.js';
 import { newNode, defaultRules, flat, leafShares, unfilled, applyRules, autoAssign, sharesNow } from '../src/rules.js';
-import { exportSettings, importSettings } from '../src/settings.js';
+import { exportSettings, importSettings, toFile, fromFile } from '../src/settings.js';
 
 const load = async (f) => parseStatement(await readPdf(pdfjs, new Uint8Array(readFileSync(new URL(`fixtures/${f}`, import.meta.url)))));
 const close = (a, b, e = 0.02) => assert.ok(Math.abs(a - b) <= e, `${a} ≈ ${b}`);
@@ -139,11 +139,13 @@ test('облигационный фонд не получает льготу', (
 });
 
 test('файл настроек: пример читается, сохранение и загрузка ничего не теряют', () => {
-  const example = JSON.parse(readFileSync(new URL('../settings.example.json', import.meta.url)));
+  const example = fromFile(readFileSync(new URL('../ib_helper_my_settings.example.js', import.meta.url), 'utf8'));
   const s = importSettings(example);
   assert.deepEqual(unfilled(s.rules), []);
   assert.equal(s.assign.TICKER5, ''); assert.equal(s.reb.buyOnly, true);
   assert.deepEqual(exportSettings(s), example);
+  assert.deepEqual(fromFile(toFile(s)), example); assert.deepEqual(fromFile(JSON.stringify(example)), example);
+  const w = {}; new Function('window', toFile(s))(w); assert.deepEqual(w.IB_HELPER_SETTINGS, example);
   const full = { ...example, tax: { married: true, church: 9, other: '100', stockLoss: '', otherLoss: '', rate: '' }, vorabpauschale: { 2025: { gross: 10, taxed: 7, base: 'EUR' } }, newPapers: [{ key: 'NEW', price: 5 }] };
   assert.deepEqual(JSON.parse(JSON.stringify(exportSettings(importSettings(full)))), full);
   assert.throws(() => importSettings({ rules: [] })); assert.throws(() => importSettings(null));

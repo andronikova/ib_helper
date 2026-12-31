@@ -6,7 +6,7 @@ import { summarize, holdings, gainOnSale, hasLots, rebalance } from './calc.js';
 import { CLASSES, guessClass, dividendsBySymbol, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from './germany.js';
 import { newNode, defaultRules, flat, leaves, unfilled, applyRules, autoAssign, plainTicker, sharesNow, targetInGroup } from './rules.js';
 import DEMO from 'demo-pdf';
-import { exportSettings, importSettings } from './settings.js';
+import { importSettings, toFile, fromFile, FILE_NAME } from './settings.js';
 
 globalThis.pdfjsWorker = pdfWorker; // разбор идёт в этой же странице, отдельный файл не нужен
 
@@ -30,6 +30,22 @@ const val = (el) => { const n = parseFloat(String(el?.value ?? '').replace(',', 
 const KEY = 'ib_helper_settings';
 let settings = {};
 try { settings = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* хранилище недоступно, живём без него */ }
+// Файл настроек из той же папки. Берём его, только когда он новый или изменился: иначе он затирал бы правки, сделанные на странице.
+const FILE_KEY = 'ib_helper_settings_file';
+let fromFolder = '';
+if (window.IB_HELPER_SETTINGS) {
+  try {
+    const sig = JSON.stringify(window.IB_HELPER_SETTINGS);
+    let seen = null;
+    try { seen = localStorage.getItem(FILE_KEY); } catch { /* хранилище недоступно */ }
+    if (seen !== sig || !settings.rules) {
+      const next = importSettings(window.IB_HELPER_SETTINGS);
+      settings = { ...next, vorab: { ...settings.vorab, ...next.vorab } };
+      fromFolder = 'ok';
+      try { localStorage.setItem(KEY, JSON.stringify(settings)); localStorage.setItem(FILE_KEY, sig); } catch { /* не страшно */ }
+    }
+  } catch { fromFolder = 'bad'; }
+}
 const save = () => { if (state.demo) return; try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* не страшно */ } };
 
 const state = { r: null, s: null, hs: [], demo: false, tab: 'sum' };
@@ -73,29 +89,31 @@ async function open(bytes, demo = false) {
 }
 const load = async (f) => {
   if (!f) return;
-  if (/\.json$/i.test(f.name)) return loadSettings(f);
+  if (/\.(js|json)$/i.test(f.name)) return loadSettings(f);
   return open(new Uint8Array(await f.arrayBuffer()));
 };
 // ---------- файл личных настроек ----------
 const say = (html) => { $('#setmsg').innerHTML = html; };
 async function loadSettings(f) {
   let next;
-  try { next = importSettings(JSON.parse(await f.text())); } catch { say('<p class="note bad"><b>Это не файл настроек.</b> Нужен файл .json, который сохранила эта страница. Текущие настройки не изменились.</p>'); return; }
+  try { next = importSettings(fromFile(await f.text())); } catch { say('<p class="note bad"><b>Это не файл настроек.</b> Нужен файл, который сохранила эта страница. Текущие настройки не изменились.</p>'); return; }
   if (settings.rules && !confirm('Заменить настройки на этой странице теми, что в файле?')) return;
   settings = next;
   try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* не страшно */ }
   say(`<p class="note ok">Настройки загружены из файла «${esc(f.name)}».${state.r ? '' : ' Теперь открой PDF с отчётом.'}</p>`);
   if (state.r && !state.demo) go(state.tab);
 }
+if (fromFolder === 'ok') say('<p class="note ok">Настройки взяты из файла рядом со страницей. Теперь открой PDF с отчётом.</p>');
+if (fromFolder === 'bad') say(`<p class="note bad">Файл <b>${FILE_NAME}</b> рядом со страницей не похож на файл настроек. Он не использован.</p>`);
 $('#setload').onclick = () => $('#setfile').click();
 $('#setfile').onchange = (e) => { if (e.target.files[0]) loadSettings(e.target.files[0]); e.target.value = ''; };
 $('#setsave').onclick = () => {
   if (!settings.rules && !settings.de) { say('<p class="note">Сохранять пока нечего. Сначала открой свой отчёт и заполни вкладку «Ребалансировка» или «Зафиксировать прибыль».</p>'); return; }
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(exportSettings(settings), null, 2)], { type: 'application/json' }));
-  a.download = 'ib_helper_my_settings.json'; a.click();
+  a.href = URL.createObjectURL(new Blob([toFile(settings)], { type: 'text/javascript' }));
+  a.download = FILE_NAME; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  say('<p class="note ok">Файл <b>ib_helper_my_settings.json</b> сохранён в загрузки. Храни его у себя и никуда не выкладывай.</p>');
+  say(`<p class="note ok">Файл <b>${FILE_NAME}</b> сохранён в загрузки. Положи его в папку со страницей вместо старого, и он будет подключаться сам. Имя должно быть точно таким, без «(1)». Никуда его не выкладывай.</p>`);
 };
 $('#pick').onclick = $('#drop').onclick = () => $('#file').click();
 $('#file').onchange = (e) => { load(e.target.files[0]); e.target.value = ''; };
@@ -521,6 +539,6 @@ const DICT = [
 ];
 function viewDict(el) {
   el.innerHTML = `<div class="card"><h2>Слова из отчёта</h2><dl>${DICT.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></div>
-    <div class="card"><h2>Что запоминает эта страница</h2><p>Сам отчёт не сохраняется: закроешь вкладку, и его здесь больше нет. В браузере на этом компьютере остаются только налоговые настройки (лимит, убытки прошлых лет, Vorabpauschale), виды бумаг, правила и проценты для ребалансировки, тикеры к ним и цены бумаг, которых ещё нет в портфеле.</p><p>Чтобы не потерять настройки или перенести их на другой компьютер, нажми «Сохранить настройки» вверху. Получится файл, который можно загрузить обратно.</p><button id="forget">Стереть и это</button> <span id="forgot" role="status"></span></div>`;
-  $('#forget').onclick = () => { settings = {}; try { localStorage.removeItem(KEY); } catch { /* пусто */ } $('#forgot').textContent = 'Стёрто.'; };
+    <div class="card"><h2>Что запоминает эта страница</h2><p>Сам отчёт не сохраняется: закроешь вкладку, и его здесь больше нет. В браузере на этом компьютере остаются только налоговые настройки (лимит, убытки прошлых лет, Vorabpauschale), виды бумаг, правила и проценты для ребалансировки, тикеры к ним и цены бумаг, которых ещё нет в портфеле.</p><p>Чтобы не потерять настройки или перенести их на другой компьютер, нажми «Сохранить настройки» вверху. Получится файл: положи его в папку со страницей, и он подключится сам.</p><button id="forget">Стереть и это</button> <span id="forgot" role="status"></span></div>`;
+  $('#forget').onclick = () => { settings = {}; try { localStorage.removeItem(KEY); localStorage.removeItem(FILE_KEY); } catch { /* пусто */ } $('#forgot').textContent = window.IB_HELPER_SETTINGS ? 'Стёрто. Файл настроек в папке остался, при следующем открытии страница возьмёт его снова.' : 'Стёрто.'; };
 }

@@ -5,4 +5,5 @@ node_modules/
 my/
 # личные настройки
 *settings*.json
-!settings.example.json
+ib_helper_my_settings*
+!ib_helper_my_settings.example.js

@@ -3,6 +3,12 @@ import { newNode, leaves, plainTicker } from './rules.js';
 import { CLASSES } from './germany.js';
 
 export const FORMAT = 'ib-helper-settings';
+export const FILE_NAME = 'ib_helper_my_settings.js';
+// Файл — .js, а не .json: соседний .json браузер прочитать не даёт, а скрипт из той же папки подключает.
+const HEAD = `// Личные настройки для ib_helper.html. Положи этот файл в ту же папку. Никуда не выкладывай.\nwindow.IB_HELPER_SETTINGS = `;
+export const toFile = (s) => `${HEAD}${JSON.stringify(exportSettings(s), null, 2)};\n`;
+/** Текст файла (.js или старый .json) → данные. Код из файла не выполняется. */
+export const fromFile = (t) => JSON.parse(t.replace(/^[^{]*/, '').replace(/;?\s*$/, ''));
 const text = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v).slice(0, 100) : '');
 const number = (v) => (Number.isFinite(+v) ? +v : 0);
 const list = (v) => (Array.isArray(v) ? v : []);

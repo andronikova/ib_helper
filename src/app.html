@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' file:; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Мой IBKR простыми словами</title>
@@ -13,7 +13,7 @@
 <body>
 <header class="top">
   <div class="brand"><h1>Мой IBKR простыми словами</h1><p class="lock">Работает без интернета. Отчёт никуда не отправляется.</p></div>
-  <div class="actions"><button id="setload" class="link">Загрузить настройки</button><button id="setsave" class="link">Сохранить настройки</button><input id="setfile" type="file" accept=".json,application/json" hidden><button id="pick" class="primary">Открыть PDF</button><input id="file" type="file" accept="application/pdf,.pdf" hidden></div>
+  <div class="actions"><button id="setload" class="link">Загрузить настройки</button><button id="setsave" class="link">Сохранить настройки</button><input id="setfile" type="file" accept=".js,.json" hidden><button id="pick" class="primary">Открыть PDF</button><input id="file" type="file" accept="application/pdf,.pdf" hidden></div>
 </header>
 <main id="main">
   <div id="setmsg" role="status"></div>
@@ -33,6 +33,8 @@
   <section id="report" hidden></section>
 </main>
 <div id="tip" role="tooltip" hidden></div>
+<!-- Личные настройки из той же папки. Если файла нет, страница работает без него. -->
+<script src="ib_helper_my_settings.js"></script>
 <script type="module">
 /*SCRIPT*/
 </script>
