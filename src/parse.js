@@ -88,7 +88,7 @@ export function tail(text, n) {
   return { label: t.slice(0, -n).join(' '), nums: nums.map(toNumber) };
 }
 
-function sectionOf(text) {
+export function sectionOf(text) {
   const clean = norm(text.replace(/\s*\((continued|cont\.?)\)\s*$/i, ''));
   if (clean === 'change in nav total') return 'Change in NAV';
   return SECTION_BY_NAME.get(clean) || null;
@@ -99,7 +99,7 @@ function assetOf(text) {
   return ASSETS.find((a) => a.toLowerCase() === head.toLowerCase()) || null;
 }
 
-function parseDateWords(s) {
+export function parseDateWords(s) {
   const m = s.match(/([A-Z][a-z]+) (\d{1,2}), (\d{4})/);
   if (!m) return null;
   const mi = MONTHS.indexOf(m[1].toLowerCase());
@@ -157,15 +157,10 @@ export function parseStatement(pages) {
   }
   lines = splitNavColumns(lines.filter((l) => !/^Page:? ?\d+|^Generated:|\bPage:? \d+( of \d+)?$/.test(l.text)));
 
-  const r = {
-    kind, warnings, base: 'USD', period: {}, nav: { rows: [], start: null, end: null, twr: null },
-    change: [], positions: [], performance: [], mtm: [], deposits: [], dividends: [], pil: [], withholding: [],
-    interest: [], fees: [], trades: [], names: {}, types: {}, rates: {}, totals: {}, sections: [],
-  };
+  const r = emptyReport(warnings);
   const baseLine = lines.find((l) => /^Base Currency [A-Z]{3}$/.test(l.text));
   if (baseLine) r.base = baseLine.text.slice(-3);
   else warnings.push('Не нашлась основная валюта счёта, считаю, что это USD.');
-  r.rates[r.base] = 1;
 
   for (const l of lines.slice(0, 25)) {
     const ds = l.text.match(/[A-Z][a-z]+ \d{1,2}, \d{4}/g);
@@ -281,6 +276,20 @@ export function parseStatement(pages) {
     prev = /\d[\d,]*\.\d/.test(text) || /^(Symbol|Date|Total)\b/.test(text) ? '' : text;
   }
 
+  return finishReport(r, strong, listed);
+}
+
+export function emptyReport(warnings = []) {
+  return {
+    kind: 'activity', warnings, base: 'USD', period: {}, nav: { rows: [], start: null, end: null, twr: null },
+    change: [], positions: [], performance: [], mtm: [], deposits: [], dividends: [], pil: [], withholding: [],
+    interest: [], fees: [], trades: [], names: {}, types: {}, rates: {}, totals: {}, sections: [],
+  };
+}
+
+/** Курсы валют и сверка с итогами: одинаково для PDF и CSV. */
+export function finishReport(r, strong, listed) {
+  r.rates[r.base] = 1;
   for (const [c, v] of Object.entries(listed)) if (!(c in r.rates)) r.rates[c] = v;
   for (const [c, v] of Object.entries(strong)) if (c !== r.base) r.rates[c] = v.v;
   // Запасной путь: прибыль по бумаге есть и в её валюте, и в основной.

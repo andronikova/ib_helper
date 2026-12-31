@@ -1,8 +1,9 @@
 """Делает вымышленные PDF-отчёты в раскладке IBKR Activity Statement (для тестов и демо).
 
-python3 tests/make_sample.py   -> tests/fixtures/demo.pdf, demo-lots.pdf
+python3 tests/make_sample.py   -> tests/fixtures/demo.pdf, demo-lots.pdf и такие же .csv
 Все имена, счета и суммы придуманы. Нужен только reportlab.
 """
+import csv
 import os
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4, landscape
@@ -106,6 +107,58 @@ def build(name, lots=False, pct=False):
     ch = [('Mark-to-Market', move), ('Deposits & Withdrawals', sum(x[2] for x in dep)), ('Dividends', r2(div_usd * USD)), ('Withholding Tax', r2(tax_usd * USD)),
           ('Interest', r2(sum(x[2] for x in interest))), ('Other Fees', fee), ('Commissions', com), ('Other FX Translations', fxt)]
     start = r2(end - sum(v for _, v in ch))
+
+    t_ = []
+    def sec(title, names, rows):
+        t_.append([title, 'Header', *names]); t_.extend([title, *([] if x[0] in ('Total', 'SubTotal') and title in ('Open Positions', 'Trades') else ['Data']), *x] for x in rows)
+    n = lambda v: repr(round(v, 9))
+    sec('Statement', ['Field Name', 'Field Value'], [['BrokerName', 'Interactive Brokers Ireland Limited'], ['Title', 'Activity Statement'], ['Period', 'January 1, 2025 - December 31, 2025']])
+    sec('Account Information', ['Field Name', 'Field Value'], [['Name', 'Demo Person'], ['Account', 'U0000000'], ['Base Currency', 'EUR']])
+    sec('Net Asset Value', ['Asset Class', 'Prior Total', 'Current Long', 'Current Short', 'Current Total', 'Change'],
+        [['Cash ', 1200, end_cash, 0, end_cash, end_cash - 1200], ['Stock', r2(start - 1200), stock, 0, stock, 0], ['Total', start, end, 0, end, 0]])
+    sec('Net Asset Value', ['Time Weighted Rate of Return'], [['9.84%']])
+    sec('Change in NAV', ['Field Name', 'Field Value'], [[k, n(v)] for k, v in [('Starting Value', start), *ch, ('Ending Value', end)]])
+    M = 'Mark-to-Market P/L '
+    sec('Mark-to-Market Performance Summary', ['Asset Category', 'Symbol', 'Prior Quantity', 'Current Quantity', 'Prior Price', 'Current Price', M + 'Position', M + 'Transaction', M + 'Commissions', M + 'Other', M + 'Total', 'Code'],
+        [['Stocks', s, q0, q1, f(p0, 4), '--' if p1 is None else f(p1, 4), a, b, c_, 0, n(a + b + c_), ''] for s, q0, q1, p0, p1, a, b, c_ in sorted(mtm)]
+        + [[k, '', '', '', '', '', '', '', '', '', n(move + com), ''] for k in ('Total', 'Total (All Assets)')])
+    pr = []
+    for s in sorted([p[0] for p in POS] + list(realized)):
+        re = realized.get(s, 0); un = r2((val.get(s, 0) - cost.get(s, 0)) * rate[cur.get(s, 'USD')])
+        pr.append([0, max(re, 0), min(re, 0), 0, 0, re, 0, 0, max(un, 0), min(un, 0), un, n(re + un), s])
+    tt = [n(sum(float(x[i]) for x in pr)) for i in range(12)]
+    sec('Realized & Unrealized Performance Summary', ['Asset Category', 'Symbol', 'Cost Adj.', *[f'{a} {b}' for a in ('Realized', 'Unrealized') for b in ('S/T Profit', 'S/T Loss', 'L/T Profit', 'L/T Loss', 'Total')], 'Total', 'Code'],
+        [['Stocks', x[-1], *x[:-1], ''] for x in pr] + [['Total', '', *tt, ''], ['Forex', 'USD', *[0] * 12, ''], ['Total', '', *[0] * 12, ''], ['Total (All Assets)', '', *tt, '']])
+    op = []
+    for c in ('EUR', 'USD'):
+        g = [p for p in POS if p[3] == c]
+        for s, _, _, _, Ls, p, *_ in g:
+            q = sum(l[1] for l in Ls)
+            op.append(['Summary', 'Stocks', c, s, '-', q, 1, n(cost[s] / q), cost[s], p, val[s], n(val[s] - cost[s]), ''])
+            if lots:
+                op += [['Lot', 'Stocks', c, s, dt + ', 10:15:00', q_, '', cp, n(q_ * cp), p, n(q_ * p), n(q_ * (p - cp)), 'LT'] for dt, q_, cp in Ls]
+        cb, v = sum(cost[p[0]] for p in g), sum(val[p[0]] for p in g)
+        for k, x in [(c, 1)] + ([('EUR', USD)] if c != 'EUR' else []):
+            op.append(['Total', '', 'Stocks', k, '', '', '', '', '', n(cb * x), '', n(v * x), n((v - cb) * x), ''])
+    sec('Open Positions', ['DataDiscriminator', 'Asset Category', 'Currency', 'Symbol', 'Open', 'Quantity', 'Mult', 'Cost Price', 'Cost Basis', 'Close Price', 'Value', 'Unrealized P/L', 'Code'], op)
+    tr = []
+    for s, c, dt, q, p, re in trades:
+        x = -q * p
+        tr += [['Order', 'Stocks', c, s, dt + ', 15:42:10', q, p, p, x, -1, n(1 + re - x), re, 0, 'O' if q > 0 else 'C'], ['SubTotal', '', 'Stocks', c, s, '', q, '', '', x, -1, n(1 + re - x), re, 0, '']]
+    sec('Trades', ['DataDiscriminator', 'Asset Category', 'Currency', 'Symbol', 'Date/Time', 'Quantity', 'T. Price', 'C. Price', 'Proceeds', 'Comm/Fee', 'Basis', 'Realized P/L', 'MTM P/L', 'Code'], tr)
+    def cash(title, c, rows, day='Date'):
+        t = sum(x[2] for x in rows)
+        sec(title, ['Currency', day, 'Description', 'Amount'], [[c, *x] for x in rows] + [['Total', '', '', n(t)]] + ([['Total in EUR', '', '', n(t * USD)]] if c != 'EUR' else []))
+    cash('Deposits & Withdrawals', 'EUR', dep, 'Settle Date')
+    cash('Dividends', 'USD', [(t, f'{s}({i}) Cash Dividend USD {a:.2f} per Share (Ordinary Dividend)', r2(a * q)) for t, s, i, a, q in divs])
+    cash('Withholding Tax', 'USD', [(t, f'{s}({i}) Cash Dividend USD {a:.2f} per Share - US Tax', -r2(a * q * .15)) for t, s, i, a, q in divs])
+    cash('Interest', 'EUR', interest)
+    sec('Fees', ['Subtitle', 'Currency', 'Date', 'Description', 'Amount'], [['Other Fees', 'EUR', '2025-06-03', 'Market data subscription for Jun 2025', fee], ['Total', '', '', '', fee]])
+    sec('Financial Instrument Information', ['Asset Category', 'Symbol', 'Description', 'Conid', 'Security ID', 'Listing Exch', 'Multiplier', 'Type', 'Code'],
+        [['Stocks', s, nm, 10000001 + i, 'XX000000000' + str(i), 'DEMO', 1, t, ''] for i, (s, nm, t, *_) in enumerate(POS + [('INTC', 'INTEL CORP', 'COMMON'), ('NVDA', 'NVIDIA CORP', 'COMMON')])])
+    sec('Base Currency Exchange Rate', ['Currency', 'Rate'], [['USD', f(USD, 6)]])
+    with open(os.path.join(OUT, name.replace('.pdf', '.csv')), 'w', newline='', encoding='utf-8-sig') as h:
+        csv.writer(h).writerows(t_)
 
     # Net Asset Value слева, Change in NAV справа
     d.title('Net Asset Value')

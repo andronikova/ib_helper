@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { parseCsvStatement } from '../src/parsecsv.js';
 import { readPdf } from '../src/pdf.js';
 import { parseStatement, tail, toNumber } from '../src/parse.js';
 import { summarize, holdings, gainOnSale, rebalance } from '../src/calc.js';
 import { guessClass, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from '../src/germany.js';
 import { newNode, defaultRules, flat, leafShares, unfilled, applyRules, autoAssign, sharesNow } from '../src/rules.js';
-import { exportSettings, importSettings, toFile, fromFile } from '../src/settings.js';
+import { exportSettings, importSettings, toFile, fromFile, toCsv, fromCsv, isSettingsCsv } from '../src/settings.js';
 
 const load = async (f) => parseStatement(await readPdf(pdfjs, new Uint8Array(readFileSync(new URL(`fixtures/${f}`, import.meta.url)))));
 const close = (a, b, e = 0.02) => assert.ok(Math.abs(a - b) <= e, `${a} ≈ ${b}`);
@@ -148,6 +149,32 @@ test('файл настроек: пример читается, сохранен
   const w = {}; new Function('window', toFile(s))(w); assert.deepEqual(w.IB_HELPER_SETTINGS, example);
   const full = { ...example, tax: { married: true, church: 9, other: '100', stockLoss: '', otherLoss: '', rate: '' }, vorabpauschale: { 2025: { gross: 10, taxed: 7, base: 'EUR' } }, newPapers: [{ key: 'NEW', price: 5 }] };
   assert.deepEqual(JSON.parse(JSON.stringify(exportSettings(importSettings(full)))), full);
+  assert.deepEqual(JSON.parse(JSON.stringify(exportSettings(importSettings(fromCsv(toCsv(importSettings(full))))))), full);
+  assert.deepEqual(exportSettings(importSettings(fromCsv(toCsv(s).replace(/,/g, ';')))).rules.map((x) => x.share), [80, 20]); // после Excel
+  assert.equal(toCsv(s), readFileSync(new URL('../ib_helper_my_settings.example.csv', import.meta.url), 'utf8'));
+  assert.ok(isSettingsCsv(toCsv(s)));
+  assert.throws(() => fromCsv('Что,Название,Значение,Тикеры\nГруппа,А / Б,5,X'), (e) => /Строка 2/.test(e.why));
+  assert.throws(() => fromCsv('Что,Название,Значение,Тикеры\nГруппа,А,много,X'), (e) => /не похоже на число/.test(e.why));
   assert.throws(() => importSettings({ rules: [] })); assert.throws(() => importSettings(null));
   assert.deepEqual(importSettings({ ...example, classes: { X: 'bad', Y: 'stock' } }).cls, { Y: 'stock' });
+});
+
+const csvText = (f) => readFileSync(new URL(`fixtures/${f}`, import.meta.url), 'utf8');
+for (const f of ['demo', 'demo-lots']) test(`${f}: CSV даёт то же, что PDF`, async () => {
+  const a = await load(`${f}.pdf`), b = parseCsvStatement(csvText(`${f}.csv`));
+  assert.ok(b.checks.length === 6 && b.checks.every((c) => c.ok), JSON.stringify(b.checks));
+  assert.deepEqual(b.warnings, []); close(a.rates.USD, b.rates.USD, 1e-5);
+  const same = (x, y, path) => {
+    if (typeof x === 'number' && typeof y === 'number') return close(x, y, 0.011);
+    if (x && y && typeof x === 'object') { assert.deepEqual(Object.keys(x).sort(), Object.keys(y).sort(), path); for (const k in x) same(x[k], y[k], `${path}.${k}`); return undefined; }
+    return assert.equal(x, y, path);
+  };
+  for (const k of ['base', 'period', 'nav', 'change', 'positions', 'performance', 'mtm', 'deposits', 'dividends', 'pil', 'withholding', 'interest', 'fees', 'trades', 'names', 'types', 'totals']) same(a[k], b[k], k);
+});
+test('CSV: чужие и испорченные файлы узнаются', () => {
+  const t = csvText('demo.csv');
+  assert.equal(parseCsvStatement('a,b\n1,2').kind, 'unknown');
+  assert.equal(parseCsvStatement(t.replace(/"[^"\n]*"/g, 'x').replace(/,/g, ';')).kind, 'resaved');
+  assert.ok(parseCsvStatement(t.replace(/Cost Basis/g, 'Стоимость')).warnings.some((w) => /Open Positions/.test(w)));
+  assert.equal(parseCsvStatement(t.replace(/^(Statement|Account Information),/gm, 'S$1,').replace(/^(?!S)/gm, 'Ü')).kind, 'other-language');
 });

@@ -1,0 +1,110 @@
+﻿Statement,Header,Field Name,Field Value
+Statement,Data,BrokerName,Interactive Brokers Ireland Limited
+Statement,Data,Title,Activity Statement
+Statement,Data,Period,"January 1, 2025 - December 31, 2025"
+Account Information,Header,Field Name,Field Value
+Account Information,Data,Name,Demo Person
+Account Information,Data,Account,U0000000
+Account Information,Data,Base Currency,EUR
+Net Asset Value,Header,Asset Class,Prior Total,Current Long,Current Short,Current Total,Change
+Net Asset Value,Data,Cash ,1200,2350.4,0,2350.4,1150.4
+Net Asset Value,Data,Stock,24287.21,30722.0,0,30722.0,0
+Net Asset Value,Data,Total,25487.21,33072.4,0,33072.4,0
+Net Asset Value,Header,Time Weighted Rate of Return
+Net Asset Value,Data,9.84%
+Change in NAV,Header,Field Name,Field Value
+Change in NAV,Data,Starting Value,25487.21
+Change in NAV,Data,Mark-to-Market,2995.68
+Change in NAV,Data,Deposits & Withdrawals,4500.0
+Change in NAV,Data,Dividends,153.31
+Change in NAV,Data,Withholding Tax,-23.01
+Change in NAV,Data,Interest,10.49
+Change in NAV,Data,Other Fees,-10.0
+Change in NAV,Data,Commissions,-2.73
+Change in NAV,Data,Other FX Translations,-38.55
+Change in NAV,Data,Ending Value,33072.4
+Mark-to-Market Performance Summary,Header,Asset Category,Symbol,Prior Quantity,Current Quantity,Prior Price,Current Price,Mark-to-Market P/L Position,Mark-to-Market P/L Transaction,Mark-to-Market P/L Commissions,Mark-to-Market P/L Other,Mark-to-Market P/L Total,Code
+Mark-to-Market Performance Summary,Data,Stocks,AAPL,20,30,243.8500,262.4000,495.45,0,-0.91,0,494.54,
+Mark-to-Market Performance Summary,Data,Stocks,INTC,30,0,20.0500,--,0,69.55,-0.91,0,68.64,
+Mark-to-Market Performance Summary,Data,Stocks,KO,50,50,62.2600,70.1000,356.36,0,0.0,0,356.36,
+Mark-to-Market Performance Summary,Data,Stocks,MSFT,8,8,421.5000,484.9000,461.09,0,0.0,0,461.09,
+Mark-to-Market Performance Summary,Data,Stocks,NVDA,15,0,134.2900,--,0,504.68,-0.91,0,503.77,
+Mark-to-Market Performance Summary,Data,Stocks,PFE,120,120,26.5300,25.0500,-161.45,0,0.0,0,-161.45,
+Mark-to-Market Performance Summary,Data,Stocks,VWCE,100,100,128.5000,141.2000,1270.0,0,0.0,0,1270.0,
+Mark-to-Market Performance Summary,Data,Total,,,,,,,,,,2992.95,
+Mark-to-Market Performance Summary,Data,Total (All Assets),,,,,,,,,,2992.95,
+Realized & Unrealized Performance Summary,Header,Asset Category,Symbol,Cost Adj.,Realized S/T Profit,Realized S/T Loss,Realized L/T Profit,Realized L/T Loss,Realized Total,Unrealized S/T Profit,Unrealized S/T Loss,Unrealized L/T Profit,Unrealized L/T Loss,Unrealized Total,Total,Code
+Realized & Unrealized Performance Summary,Data,Stocks,AAPL,0,0,0,0,0,0,0,0,2292.73,0,2292.73,2292.73,
+Realized & Unrealized Performance Summary,Data,Stocks,INTC,0,0,-503.64,0,0,-503.64,0,0,0.0,0.0,0.0,-503.64,
+Realized & Unrealized Performance Summary,Data,Stocks,KO,0,0,0,0,0,0,0,0,450.0,0,450.0,450.0,
+Realized & Unrealized Performance Summary,Data,Stocks,MSFT,0,0,0,0,0,0,0,0,215.27,0,215.27,215.27,
+Realized & Unrealized Performance Summary,Data,Stocks,NVDA,0,629.55,0,0,0,629.55,0,0,0.0,0.0,0.0,629.55,
+Realized & Unrealized Performance Summary,Data,Stocks,PFE,0,0,0,0,0,0,0,0,0,-2149.09,-2149.09,-2149.09,
+Realized & Unrealized Performance Summary,Data,Stocks,VWCE,0,0,0,0,0,0,0,0,3858.0,0,3858.0,3858.0,
+Realized & Unrealized Performance Summary,Data,Total,,0.0,629.55,-503.64,0.0,0.0,125.91,0.0,0.0,6816.0,-2149.09,4666.91,4792.82,
+Realized & Unrealized Performance Summary,Data,Forex,USD,0,0,0,0,0,0,0,0,0,0,0,0,
+Realized & Unrealized Performance Summary,Data,Total,,0,0,0,0,0,0,0,0,0,0,0,0,
+Realized & Unrealized Performance Summary,Data,Total (All Assets),,0.0,629.55,-503.64,0.0,0.0,125.91,0.0,0.0,6816.0,-2149.09,4666.91,4792.82,
+Open Positions,Header,DataDiscriminator,Asset Category,Currency,Symbol,Open,Quantity,Mult,Cost Price,Cost Basis,Close Price,Value,Unrealized P/L,Code
+Open Positions,Data,Summary,Stocks,EUR,VWCE,-,100,1,102.62,10262.0,141.2,14120.0,3858.0,
+Open Positions,Data,Lot,Stocks,EUR,VWCE,"2023-03-14, 10:15:00",60,,92.1,5526.0,141.2,8472.0,2946.0,LT
+Open Positions,Data,Lot,Stocks,EUR,VWCE,"2024-06-11, 10:15:00",40,,118.4,4736.0,141.2,5648.0,912.0,LT
+Open Positions,Total,,Stocks,EUR,,,,,,10262.0,,14120.0,3858.0,
+Open Positions,Data,Summary,Stocks,USD,AAPL,-,30,1,178.333333333,5350.0,262.4,7872.0,2522.0,
+Open Positions,Data,Lot,Stocks,USD,AAPL,"2022-10-05, 10:15:00",20,,145.0,2900.0,262.4,5248.0,2348.0,LT
+Open Positions,Data,Lot,Stocks,USD,AAPL,"2025-02-20, 10:15:00",10,,245.0,2450.0,262.4,2624.0,174.0,LT
+Open Positions,Data,Summary,Stocks,USD,KO,-,50,1,60.2,3010.0,70.1,3505.0,495.0,
+Open Positions,Data,Lot,Stocks,USD,KO,"2024-01-17, 10:15:00",50,,60.2,3010.0,70.1,3505.0,495.0,LT
+Open Positions,Data,Summary,Stocks,USD,MSFT,-,8,1,455.3,3642.4,484.9,3879.2,236.8,
+Open Positions,Data,Lot,Stocks,USD,MSFT,"2024-07-02, 10:15:00",8,,455.3,3642.4,484.9,3879.2,236.8,LT
+Open Positions,Data,Summary,Stocks,USD,PFE,-,120,1,44.75,5370.0,25.05,3006.0,-2364.0,
+Open Positions,Data,Lot,Stocks,USD,PFE,"2023-01-19, 10:15:00",120,,44.75,5370.0,25.05,3006.0,-2364.0,LT
+Open Positions,Total,,Stocks,USD,,,,,,17372.4,,18262.2,889.8,
+Open Positions,Total,,Stocks,EUR,,,,,,15793.090909091,,16602.0,808.909090909,
+Trades,Header,DataDiscriminator,Asset Category,Currency,Symbol,Date/Time,Quantity,T. Price,C. Price,Proceeds,Comm/Fee,Basis,Realized P/L,MTM P/L,Code
+Trades,Data,Order,Stocks,USD,AAPL,"2025-02-20, 15:42:10",10,245.0,245.0,-2450.0,-1,2451.0,0,0,O
+Trades,SubTotal,,Stocks,USD,AAPL,,10,,,-2450.0,-1,2451.0,0,0,
+Trades,Data,Order,Stocks,USD,INTC,"2025-04-09, 15:42:10",-30,22.6,22.6,678.0,-1,-1231.0,-554.0,0,C
+Trades,SubTotal,,Stocks,USD,INTC,,-30,,,678.0,-1,-1231.0,-554.0,0,
+Trades,Data,Order,Stocks,USD,NVDA,"2025-09-18, 15:42:10",-15,171.3,171.3,2569.5,-1,-1876.0,692.5,0,C
+Trades,SubTotal,,Stocks,USD,NVDA,,-15,,,2569.5,-1,-1876.0,692.5,0,
+Deposits & Withdrawals,Header,Currency,Settle Date,Description,Amount
+Deposits & Withdrawals,Data,EUR,2025-01-20,Electronic Fund Transfer,3000.0
+Deposits & Withdrawals,Data,EUR,2025-07-15,Electronic Fund Transfer,2000.0
+Deposits & Withdrawals,Data,EUR,2025-11-10,Disbursement (Electronic Fund Transfer),-500.0
+Deposits & Withdrawals,Data,Total,,,4500.0
+Dividends,Header,Currency,Date,Description,Amount
+Dividends,Data,USD,2025-04-01,KO(US1912161007) Cash Dividend USD 0.51 per Share (Ordinary Dividend),25.5
+Dividends,Data,USD,2025-05-15,AAPL(US0378331005) Cash Dividend USD 0.26 per Share (Ordinary Dividend),7.8
+Dividends,Data,USD,2025-06-13,PFE(US7170811035) Cash Dividend USD 0.43 per Share (Ordinary Dividend),51.6
+Dividends,Data,USD,2025-07-01,KO(US1912161007) Cash Dividend USD 0.51 per Share (Ordinary Dividend),25.5
+Dividends,Data,USD,2025-09-11,MSFT(US5949181045) Cash Dividend USD 0.83 per Share (Ordinary Dividend),6.64
+Dividends,Data,USD,2025-12-05,PFE(US7170811035) Cash Dividend USD 0.43 per Share (Ordinary Dividend),51.6
+Dividends,Data,Total,,,168.64
+Dividends,Data,Total in EUR,,,153.309090909
+Withholding Tax,Header,Currency,Date,Description,Amount
+Withholding Tax,Data,USD,2025-04-01,KO(US1912161007) Cash Dividend USD 0.51 per Share - US Tax,-3.83
+Withholding Tax,Data,USD,2025-05-15,AAPL(US0378331005) Cash Dividend USD 0.26 per Share - US Tax,-1.17
+Withholding Tax,Data,USD,2025-06-13,PFE(US7170811035) Cash Dividend USD 0.43 per Share - US Tax,-7.74
+Withholding Tax,Data,USD,2025-07-01,KO(US1912161007) Cash Dividend USD 0.51 per Share - US Tax,-3.83
+Withholding Tax,Data,USD,2025-09-11,MSFT(US5949181045) Cash Dividend USD 0.83 per Share - US Tax,-1.0
+Withholding Tax,Data,USD,2025-12-05,PFE(US7170811035) Cash Dividend USD 0.43 per Share - US Tax,-7.74
+Withholding Tax,Data,Total,,,-25.31
+Withholding Tax,Data,Total in EUR,,,-23.009090909
+Interest,Header,Currency,Date,Description,Amount
+Interest,Data,EUR,2025-03-05,EUR Credit Interest for Feb-2025,6.12
+Interest,Data,EUR,2025-10-03,EUR Credit Interest for Sep-2025,4.37
+Interest,Data,Total,,,10.49
+Fees,Header,Subtitle,Currency,Date,Description,Amount
+Fees,Data,Other Fees,EUR,2025-06-03,Market data subscription for Jun 2025,-10.0
+Fees,Data,Total,,,,-10.0
+Financial Instrument Information,Header,Asset Category,Symbol,Description,Conid,Security ID,Listing Exch,Multiplier,Type,Code
+Financial Instrument Information,Data,Stocks,VWCE,VANGUARD FTSE ALL-WORLD ACC,10000001,XX0000000000,DEMO,1,ETF,
+Financial Instrument Information,Data,Stocks,AAPL,APPLE INC,10000002,XX0000000001,DEMO,1,COMMON,
+Financial Instrument Information,Data,Stocks,KO,COCA-COLA CO/THE,10000003,XX0000000002,DEMO,1,COMMON,
+Financial Instrument Information,Data,Stocks,MSFT,MICROSOFT CORP,10000004,XX0000000003,DEMO,1,COMMON,
+Financial Instrument Information,Data,Stocks,PFE,PFIZER INC,10000005,XX0000000004,DEMO,1,COMMON,
+Financial Instrument Information,Data,Stocks,INTC,INTEL CORP,10000006,XX0000000005,DEMO,1,COMMON,
+Financial Instrument Information,Data,Stocks,NVDA,NVIDIA CORP,10000007,XX0000000006,DEMO,1,COMMON,
+Base Currency Exchange Rate,Header,Currency,Rate
+Base Currency Exchange Rate,Data,USD,0.909091

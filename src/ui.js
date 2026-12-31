@@ -1,12 +1,13 @@
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as pdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import { readPdf } from './pdf.js';
+import { parseCsvStatement } from './parsecsv.js';
 import { parseStatement } from './parse.js';
 import { summarize, holdings, gainOnSale, hasLots, rebalance } from './calc.js';
 import { CLASSES, guessClass, dividendsBySymbol, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from './germany.js';
 import { newNode, defaultRules, flat, leaves, unfilled, applyRules, autoAssign, plainTicker, sharesNow, targetInGroup } from './rules.js';
 import DEMO from 'demo-pdf';
-import { importSettings, toFile, fromFile, FILE_NAME } from './settings.js';
+import { importSettings, toFile, fromFile, FILE_NAME, toCsv, fromCsv, isSettingsCsv, CSV_NAME } from './settings.js';
 
 globalThis.pdfjsWorker = pdfWorker; // разбор идёт в этой же странице, отдельный файл не нужен
 
@@ -60,6 +61,7 @@ const OTHER = {
   'portfolio-analyst': ['Это отчёт PortfolioAnalyst', 'Он показывает доходность в графиках, но в нём нет точных сумм, которые нужны для расчётов.'],
   'other-language': ['Отчёт не на английском', 'Пока я умею читать только английскую версию. При скачивании выбери язык English.'],
   scan: ['В этом PDF нет текста', 'Похоже, это скан или фотография. Нужен файл, скачанный прямо с сайта IBKR.'],
+  resaved: ['Похоже, этот CSV уже открывали и сохраняли в Excel или другой программе', 'После этого цифры могут читаться неверно. Скачай отчёт из IBKR заново и открой его здесь сразу.'],
   unknown: ['Не узнаю этот файл', 'Он не похож на отчёт Activity Statement из Interactive Brokers.'],
 };
 function fail(title, text, needsStatement = true) {
@@ -70,12 +72,12 @@ function fail(title, text, needsStatement = true) {
 async function open(bytes, demo = false) {
   $('#error').innerHTML = '<p class="center">Читаю файл…</p>';
   try {
-    const pages = await readPdf(pdfjs, bytes, (update, reason) => {
+    const isPdf = new TextDecoder('latin1').decode(bytes.subarray(0, 1024)).includes('%PDF');
+    const r = !isPdf ? parseCsvStatement(new TextDecoder().decode(bytes)) : parseStatement(await readPdf(pdfjs, bytes, (update, reason) => {
       const p = prompt(reason === 2 ? 'Пароль не подошёл. Попробуй ещё раз:' : 'Файл защищён паролем. Введи пароль:');
       if (p === null) throw new Error('password');
       update(p);
-    });
-    const r = parseStatement(pages);
+    }));
     if (r.kind !== 'activity') return fail(...OTHER[r.kind]);
     if (r.nav.end === null && !r.positions.length) return fail('Не получилось прочитать отчёт', 'Файл похож на Activity Statement, но в нём не нашлись ни стоимость счёта, ни бумаги.');
     base = r.base;
@@ -84,43 +86,59 @@ async function open(bytes, demo = false) {
     render(); scrollTo(0, 0);
   } catch (e) {
     console.error(e);
-    fail('Не получилось открыть файл', 'Возможно, он повреждён, защищён паролем или это не PDF. Попробуй скачать его ещё раз.', false);
+    fail('Не получилось открыть файл', 'Возможно, он повреждён, защищён паролем или это не отчёт IBKR. Попробуй скачать его ещё раз.', false);
   }
 }
 const load = async (f) => {
   if (!f) return;
   if (/\.(js|json)$/i.test(f.name)) return loadSettings(f);
-  return open(new Uint8Array(await f.arrayBuffer()));
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  if (isSettingsCsv(new TextDecoder().decode(bytes.subarray(0, 200)))) return loadSettings(f);
+  return open(bytes);
+};
+// Можно выбрать сразу два файла: настройки и отчёт. Настройки читаем первыми.
+const loadAll = async (files) => {
+  const mine = [], rest = [];
+  for (const f of files) (/\.(js|json)$/i.test(f.name) || isSettingsCsv(await f.slice(0, 200).text()) ? mine : rest).push(f);
+  for (const f of mine) await load(f);
+  if (rest.length) await load(rest[0]);
 };
 // ---------- файл личных настроек ----------
 const say = (html) => { $('#setmsg').innerHTML = html; };
 async function loadSettings(f) {
   let next;
-  try { next = importSettings(fromFile(await f.text())); } catch { say('<p class="note bad"><b>Это не файл настроек.</b> Нужен файл, который сохранила эта страница. Текущие настройки не изменились.</p>'); return; }
+  try { const t = await f.text(); next = importSettings(isSettingsCsv(t) ? fromCsv(t) : fromFile(t)); } catch (e) { say(e.why ? `<p class="note bad"><b>В таблице настроек ошибка.</b> ${esc(e.why)} Текущие настройки не изменились.</p>` : '<p class="note bad"><b>Это не файл настроек.</b> Нужен файл, который сохранила эта страница. Текущие настройки не изменились.</p>'); return; }
   if (settings.rules && !confirm('Заменить настройки на этой странице теми, что в файле?')) return;
   settings = next;
   try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* не страшно */ }
-  say(`<p class="note ok">Настройки загружены из файла «${esc(f.name)}».${state.r ? '' : ' Теперь открой PDF с отчётом.'}</p>`);
+  say(`<p class="note ok">Настройки загружены из файла «${esc(f.name)}».${state.r ? '' : ' Теперь открой отчёт.'}</p>`);
   if (state.r && !state.demo) go(state.tab);
 }
-if (fromFolder === 'ok') say('<p class="note ok">Настройки взяты из файла рядом со страницей. Теперь открой PDF с отчётом.</p>');
+if (fromFolder === 'ok') say('<p class="note ok">Настройки взяты из файла рядом со страницей. Теперь открой отчёт.</p>');
 if (fromFolder === 'bad') say(`<p class="note bad">Файл <b>${FILE_NAME}</b> рядом со страницей не похож на файл настроек. Он не использован.</p>`);
 $('#setload').onclick = () => $('#setfile').click();
 $('#setfile').onchange = (e) => { if (e.target.files[0]) loadSettings(e.target.files[0]); e.target.value = ''; };
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
 $('#setsave').onclick = () => {
   if (!settings.rules && !settings.de) { say('<p class="note">Сохранять пока нечего. Сначала открой свой отчёт и заполни вкладку «Ребалансировка» или «Зафиксировать прибыль».</p>'); return; }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([toFile(settings)], { type: 'text/javascript' }));
-  a.download = FILE_NAME; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  say(`<p class="note ok">Файл <b>${FILE_NAME}</b> сохранён в загрузки. Положи его в папку со страницей вместо старого, и он будет подключаться сам. Имя должно быть точно таким, без «(1)». Никуда его не выкладывай.</p>`);
+  download(CSV_NAME, toCsv(settings), 'text/csv');
+  say(`<p class="note ok">Файл <b>${CSV_NAME}</b> сохранён в загрузки. Его можно править в Excel или Google Таблицах и загрузить обратно. Никуда его не выкладывай.<br><button class="link" id="savejs">Сохранить ещё и файл, который подключается сам</button></p>`);
+  $('#savejs').onclick = () => {
+    download(FILE_NAME, toFile(settings), 'text/javascript');
+    say(`<p class="note ok">Файл <b>${FILE_NAME}</b> сохранён в загрузки. Положи его в папку со страницей вместо старого. Имя должно быть точно таким, без «(1)». Никуда его не выкладывай.</p>`);
+  };
 };
 $('#pick').onclick = $('#drop').onclick = () => $('#file').click();
-$('#file').onchange = (e) => { load(e.target.files[0]); e.target.value = ''; };
+$('#file').onchange = (e) => { loadAll([...e.target.files]).finally(() => { e.target.value = ''; }); };
 $('#demo').onclick = () => open(DEMO.slice(), true);
 addEventListener('dragover', (e) => { e.preventDefault(); $('#drop').classList.add('over'); });
 addEventListener('dragleave', () => $('#drop').classList.remove('over'));
-addEventListener('drop', (e) => { e.preventDefault(); $('#drop').classList.remove('over'); load(e.dataTransfer.files[0]); });
+addEventListener('drop', (e) => { e.preventDefault(); $('#drop').classList.remove('over'); loadAll([...e.dataTransfer.files]); });
 
 // ---------- подсказки ----------
 const tip = $('#tip');
@@ -143,11 +161,11 @@ function render() {
   const bad = r.checks.filter((c) => !c.ok), noRate = [...new Set(state.hs.filter((h) => h.rate === null).map((h) => h.currency))];
   const checked = r.checks.length > 0 && !bad.length;
   el.innerHTML = `
-    ${demo ? '<p class="note">Это вымышленный пример. Чтобы увидеть свои цифры, нажми «Открыть PDF».</p>' : ''}
+    ${demo ? '<p class="note">Это вымышленный пример. Чтобы увидеть свои цифры, нажми «Открыть отчёт».</p>' : ''}
     <p class="muted" style="margin:0">Отчёт: ${day(r.period.from)}${r.period.to !== r.period.from ? ` – ${day(r.period.to)}` : ''}. Все суммы в ${esc(base)}, если не указано другое.</p>
-    ${bad.length ? `<div class="note bad"><b>Часть цифр может быть прочитана неверно.</b> Они не сошлись с итогами в самом отчёте. Не принимай по ним решений, сверься с PDF.${checksTable()}</div>`
+    ${bad.length ? `<div class="note bad"><b>Часть цифр может быть прочитана неверно.</b> Они не сошлись с итогами в самом отчёте. Не принимай по ним решений, сверься с самим отчётом.${checksTable()}</div>`
     : checked ? `<details class="small"><summary>Проверено: цифры сошлись с итогами в отчёте</summary>${checksTable()}</details>`
-      : '<div class="note bad">В отчёте не нашлось итогов для сверки. Проверь цифры по PDF.</div>'}
+      : '<div class="note bad">В отчёте не нашлось итогов для сверки. Проверь цифры по самому отчёту.</div>'}
     ${[...r.warnings, ...noRate.map((c) => `Не нашёлся курс ${c}. Бумаги в этой валюте не попали в расчёты.`)].map((w) => `<p class="note">${esc(w)}</p>`).join('')}
     <div role="tablist" aria-label="Разделы">${Object.entries(TABS).map(([k, t]) => `<button role="tab" id="t-${k}" data-tab="${k}" aria-controls="view">${t}</button>`).join('')}</div>
     <div id="view" role="tabpanel"></div>`;
@@ -500,7 +518,8 @@ const GUIDE = `
       <li>Зайди на сайт IBKR (Client Portal), лучше с компьютера.</li>
       <li>Открой <b>Performance &amp; Reports → Statements</b>.</li>
       <li>Выбери <b>Activity Statement</b> и период из таблицы выше.</li>
-      <li>Поставь язык <b>English</b> и формат <b>PDF</b>. На другом языке страница отчёт не прочитает.</li>
+      <li>Поставь язык <b>English</b> и формат <b>CSV</b>. PDF тоже подойдёт, но CSV читается надёжнее. На другом языке страница отчёт не прочитает.</li>
+      <li>Скачанный CSV не открывай и не сохраняй в Excel: он может поменять цифры. Сразу открывай его здесь.</li>
       <li>Скачай файл и открой его здесь.</li>
     </ol>
     <p class="small muted">Один отчёт может охватывать не больше 365 дней. За несколько лет скачай несколько файлов и открывай их по одному.</p></div>
@@ -539,6 +558,6 @@ const DICT = [
 ];
 function viewDict(el) {
   el.innerHTML = `<div class="card"><h2>Слова из отчёта</h2><dl>${DICT.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></div>
-    <div class="card"><h2>Что запоминает эта страница</h2><p>Сам отчёт не сохраняется: закроешь вкладку, и его здесь больше нет. В браузере на этом компьютере остаются только налоговые настройки (лимит, убытки прошлых лет, Vorabpauschale), виды бумаг, правила и проценты для ребалансировки, тикеры к ним и цены бумаг, которых ещё нет в портфеле.</p><p>Чтобы не потерять настройки или перенести их на другой компьютер, нажми «Сохранить настройки» вверху. Получится файл: положи его в папку со страницей, и он подключится сам.</p><button id="forget">Стереть и это</button> <span id="forgot" role="status"></span></div>`;
+    <div class="card"><h2>Что запоминает эта страница</h2><p>Сам отчёт не сохраняется: закроешь вкладку, и его здесь больше нет. В браузере на этом компьютере остаются только налоговые настройки (лимит, убытки прошлых лет, Vorabpauschale), виды бумаг, правила и проценты для ребалансировки, тикеры к ним и цены бумаг, которых ещё нет в портфеле.</p><p>Чтобы не потерять настройки или перенести их на другой компьютер, нажми «Сохранить настройки» вверху. Получится таблица CSV, которую можно загрузить обратно.</p><button id="forget">Стереть и это</button> <span id="forgot" role="status"></span></div>`;
   $('#forget').onclick = () => { settings = {}; try { localStorage.removeItem(KEY); localStorage.removeItem(FILE_KEY); } catch { /* пусто */ } $('#forgot').textContent = window.IB_HELPER_SETTINGS ? 'Стёрто. Файл настроек в папке остался, при следующем открытии страница возьмёт его снова.' : 'Стёрто.'; };
 }
