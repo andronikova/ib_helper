@@ -4,7 +4,7 @@ import { readPdf } from './pdf.js';
 import { parseStatement } from './parse.js';
 import { summarize, holdings, gainOnSale, hasLots, rebalance } from './calc.js';
 import { CLASSES, guessClass, dividendsBySymbol, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from './germany.js';
-import { newNode, defaultRules, flat, leaves, unfilled, applyRules, sharesNow, targetInGroup } from './rules.js';
+import { newNode, defaultRules, flat, leaves, unfilled, applyRules, autoAssign, plainTicker, sharesNow, targetInGroup } from './rules.js';
 import DEMO from 'demo-pdf';
 import PRESET from 'my-rules';
 
@@ -199,7 +199,7 @@ function viewDiv(el) {
 }
 
 // ---------- Зафиксировать прибыль (Германия) ----------
-const classOf = (sym) => (state.demo ? state.cls ||= {} : settings.cls ||= {})[sym] || guessClass(state.r, sym);
+const classOf = (sym) => (state.demo ? state.cls ||= {} : settings.cls ||= {})[sym] || PRESET.cls?.[plainTicker(sym)] || guessClass(state.r, sym);
 function viewTax(el) {
   const { r, s, hs } = state;
   const t = { married: false, church: 0, other: '', stockLoss: '', otherLoss: '', rate: '', ...(state.demo ? {} : settings.de) };
@@ -322,7 +322,10 @@ function demoRules() {
 function viewReb(el) {
   const { s, hs, r } = state;
   const box = state.demo ? (state.box ||= { ...demoRules(), targets: {}, extra: [], reb: {} }) : settings;
-  box.rules ||= defaultRules(PRESET); box.assign ||= {}; box.targets ||= {}; box.extra ||= [];
+  const version = JSON.stringify(PRESET.rules);
+  // новый личный шаблон заменяет правила, сохранённые от прежнего
+  if (!state.demo && PRESET.rules.length && box.preset !== version) { box.preset = version; box.rules = null; box.assign = {}; }
+  box.rules ||= defaultRules(PRESET.rules); box.assign ||= {}; box.targets ||= {}; box.extra ||= [];
   const o = box.reb = { mode: 'rules', buyOnly: false, frac: false, min: '', ...(box.reb || {}) };
   const { rules, assign, targets } = box, byRules = o.mode === 'rules';
   box.extra = box.extra.filter((x) => !hs.some((h) => h.symbol === x.key));
@@ -330,6 +333,7 @@ function viewReb(el) {
   const map = new Map();
   for (const h of hs) if (h.unit && h.qty > 0) { const m = map.get(h.symbol); if (m) { m.value += h.valueBase; m.hs.push(h); } else map.set(h.symbol, { key: h.symbol, name: h.name, value: h.valueBase, unit: h.unit, hs: [h] }); }
   const items = [...map.values()].sort((a, b) => b.value - a.value).concat(box.extra.map((x) => ({ key: x.key, name: 'Новая бумага', value: 0, unit: x.price, isNew: true, hs: [] })));
+  autoAssign(rules, items.map((x) => x.key), assign);
   const total0 = items.reduce((a, i) => a + i.value, 0) + s.cash;
   const share = (i) => (total0 ? (i.value / total0) * 100 : 0);
   const rows = flat(rules), ends = leaves(rules), isEnd = new Set(ends.map((x) => x.n.id));
@@ -386,7 +390,7 @@ function viewReb(el) {
       if (!active.length) return stop('<p>Выбери группу для каждой бумаги, и здесь появится список.</p>');
       empty = applyRules(rules, active, assign).empty;
       const out0 = items.filter((x) => !slot(x));
-      if (empty.length) return stop(`<p class="note">Сначала выбери бумагу для каждой части. Пока ничего нет для: ${empty.map((n) => `<b>${esc(path(find(n.id)))}</b>`).join(', ')}.</p><p>Если такой бумаги ещё нет в портфеле, добавь её выше. Если часть не нужна, поставь ей 0 или убери.</p>`);
+      if (empty.length) return stop(`<p class="note">Сначала выбери бумагу для каждой части. Пока ничего нет для: ${empty.map((n) => `<b>${esc(path(find(n.id)))}</b>${n.tickers ? ` (${esc(n.tickers.join(', '))})` : ''}`).join(', ')}.</p><p>Если такой бумаги ещё нет в портфеле, добавь её выше. Если часть не нужна, поставь ей 0 или убери.</p>`);
       if (out0.length) notes += `<p class="small muted">Не участвуют: ${out0.map((x) => esc(x.key)).join(', ')}.</p>`;
     } else {
       items.forEach((x, i) => { const v = $(`[data-t="${i}"]`).value; if (v === '') delete targets[x.key]; else targets[x.key] = v; x.target = Math.max(0, val($(`[data-t="${i}"]`))); });

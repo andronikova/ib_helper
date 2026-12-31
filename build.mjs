@@ -22,5 +22,5 @@ writeFileSync(out, html);
 console.log(`${out}: ${(html.length / 1e6).toFixed(1)} МБ`);
 }
 
-await make('ib_helper.html', '[]');
+await make('ib_helper.html', '{"rules":[]}');
 if (existsSync('my/rules.json')) await make('my/ib_helper.html', readFileSync('my/rules.json', 'utf8'));

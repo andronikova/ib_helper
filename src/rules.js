@@ -5,10 +5,20 @@ const weight = (n) => { const v = parseFloat(String(n.w).replace(',', '.')); ret
 let seq = 0;
 export const newNode = (name = '', w = '', kids = []) => ({ id: `n${Date.now().toString(36)}${seq++}`, name, w, kids });
 
-/** Начальное дерево. preset — личный шаблон вида [['Название', доля, [вложенные]]], в репозитории он пустой. */
+/** Начальное дерево. preset — личный шаблон вида [['Название', доля, [вложенные], [тикеры]]], в репозитории он пустой. */
 export function defaultRules(preset) {
-  const make = (list) => list.map(([name, w, kids = []]) => newNode(name, w, make(kids)));
+  const make = (list) => list.map(([name, w, kids = [], tickers]) => ({ ...newNode(name, w, make(kids)), ...(tickers && { tickers }) }));
   return { cash: 0, kids: make(preset?.length ? preset : [['Акции', ''], ['Облигации', '']]) };
+}
+
+// IBKR иногда дописывает к тикеру строчную букву биржи: SXR1d
+export const plainTicker = (s) => s.replace(/[a-z]$/, '');
+/** Раскладывает новые бумаги по частям, если их тикеры указаны в шаблоне. Выбор человека не трогает. */
+export function autoAssign(rules, keys, assign) {
+  for (const key of keys) if (!(key in assign)) {
+    const hit = leaves(rules).find(({ n }) => n.tickers?.includes(plainTicker(key)));
+    if (hit) assign[key] = hit.n.id;
+  }
 }
 
 /** Все строки дерева сверху вниз. */

@@ -19,7 +19,7 @@ export function guessClass(r, symbol) {
   const name = r.names[symbol] || '';
   const fund = r.types[symbol] === 'ETF' || /Funds/.test(asset) || /\b(UCITS|ETF)\b/i.test(name);
   if (/\bETC\b/i.test(name)) return 'other';
-  if (fund) return /bond|treasur|aggregate|\bagg\b|gov|corp|money market|overnight|gold|commodit|t-?bill/i.test(name) ? 'fund' : 'equity';
+  if (fund) return /bond|\bbnd|treas|\btres|\btsy|\btrsy|aggregate|\bagg\b|gov|\bgilt|\bbund|corp|money market|overnight|gold|commodit|t-?bill/i.test(name) ? 'fund' : 'equity';
   return asset === 'Stocks' ? 'stock' : 'other';
 }
 

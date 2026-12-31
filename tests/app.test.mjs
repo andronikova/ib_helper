@@ -6,7 +6,7 @@ import { readPdf } from '../src/pdf.js';
 import { parseStatement, tail, toNumber } from '../src/parse.js';
 import { summarize, holdings, gainOnSale, rebalance } from '../src/calc.js';
 import { guessClass, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from '../src/germany.js';
-import { newNode, defaultRules, flat, leafShares, unfilled, applyRules, sharesNow } from '../src/rules.js';
+import { newNode, defaultRules, flat, leafShares, unfilled, applyRules, autoAssign, sharesNow } from '../src/rules.js';
 
 const load = async (f) => parseStatement(await readPdf(pdfjs, new Uint8Array(readFileSync(new URL(`fixtures/${f}`, import.meta.url)))));
 const close = (a, b, e = 0.02) => assert.ok(Math.abs(a - b) <= e, `${a} ≈ ${b}`);
@@ -124,4 +124,15 @@ test('правила по группам', () => {
   assert.deepEqual(rebalance(items, { cash: 0 }).rows.map((x) => x.units), [-75, -25, 100]);
   assert.equal(sharesNow(rules, (i) => (i === a.id ? 800 : 200))[a.id], 80);
   assert.equal(applyRules(rules, items.slice(0, 2), assign).empty[0], b);
+});
+
+test('бумаги раскладываются по тикерам из шаблона, выбор человека важнее', () => {
+  const d = defaultRules([['A', 50, [], ['AAA']], ['B', 50, [], ['BBB']]]), [a, b] = d.kids, assign = { BBB: '' };
+  autoAssign(d, ['AAAd', 'BBB', 'NVDA'], assign);
+  assert.deepEqual(assign, { BBB: '', AAAd: a.id }); assert.ok(b.id);
+});
+test('облигационный фонд не получает льготу', () => {
+  const r = (n) => ({ positions: [], performance: [], mtm: [], names: { X: n }, types: { X: 'ETF' } });
+  for (const n of ['ISHARES USD TRES 20PLUS YR', 'ISHARES USD TREASURY BOND 20', 'AMUNDI EURO GOVERNMENT BOND', 'LYXOR EUR GOVT BND']) assert.equal(guessClass(r(n), 'X'), 'fund', n);
+  assert.equal(guessClass(r('ISHARES EDGE MSCI USA MOMENTUM'), 'X'), 'equity');
 });
