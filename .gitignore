@@ -3,3 +3,6 @@ node_modules/
 !tests/fixtures/*.pdf
 *.csv
 my/
+# личные настройки
+*settings*.json
+!settings.example.json

@@ -7,6 +7,7 @@ import { parseStatement, tail, toNumber } from '../src/parse.js';
 import { summarize, holdings, gainOnSale, rebalance } from '../src/calc.js';
 import { guessClass, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from '../src/germany.js';
 import { newNode, defaultRules, flat, leafShares, unfilled, applyRules, autoAssign, sharesNow } from '../src/rules.js';
+import { exportSettings, importSettings } from '../src/settings.js';
 
 const load = async (f) => parseStatement(await readPdf(pdfjs, new Uint8Array(readFileSync(new URL(`fixtures/${f}`, import.meta.url)))));
 const close = (a, b, e = 0.02) => assert.ok(Math.abs(a - b) <= e, `${a} ≈ ${b}`);
@@ -110,10 +111,10 @@ test('другие файлы узнаются, а не читаются как 
 
 test('правила по группам', () => {
   assert.deepEqual(unfilled(defaultRules()), ['Портфель']);
-  const d = defaultRules([['Акции', 70, [['США', 60, [['Момент', 33], ['Б', 33], ['В', 33]]], ['Япония', 40]]], ['Облигации', 30, [['Европа', 1], ['Г', 1]]]]);
+  const d = defaultRules([['Акции', 80, [['Мир', 75, [['А1', 2], ['Б', 2]]], ['Малые', 25]]], ['Облигации', 20, [['О1', 1], ['Г', 1]]]]);
   assert.deepEqual(unfilled(d), []);
   const id = (n) => flat(d).find((x) => x.n.name === n).n.id, sh = leafShares(d);
-  close(sh[id('Момент')], 70 * 0.6 / 3, 1e-9); close(sh[id('Япония')], 28, 1e-9); close(sh[id('Европа')], 15, 1e-9);
+  close(sh[id('А1')], 30, 1e-9); close(sh[id('Малые')], 20, 1e-9); close(sh[id('О1')], 10, 1e-9);
   close(Object.values(sh).reduce((a, b) => a + b), 100, 1e-9);
   d.cash = 5; close(Object.values(leafShares(d)).reduce((a, b) => a + b), 95, 1e-9);
 
@@ -135,4 +136,16 @@ test('облигационный фонд не получает льготу', (
   const r = (n) => ({ positions: [], performance: [], mtm: [], names: { X: n }, types: { X: 'ETF' } });
   for (const n of ['ISHARES USD TRES 20PLUS YR', 'ISHARES USD TREASURY BOND 20', 'AMUNDI EURO GOVERNMENT BOND', 'LYXOR EUR GOVT BND']) assert.equal(guessClass(r(n), 'X'), 'fund', n);
   assert.equal(guessClass(r('ISHARES EDGE MSCI USA MOMENTUM'), 'X'), 'equity');
+});
+
+test('файл настроек: пример читается, сохранение и загрузка ничего не теряют', () => {
+  const example = JSON.parse(readFileSync(new URL('../settings.example.json', import.meta.url)));
+  const s = importSettings(example);
+  assert.deepEqual(unfilled(s.rules), []);
+  assert.equal(s.assign.TICKER5, ''); assert.equal(s.reb.buyOnly, true);
+  assert.deepEqual(exportSettings(s), example);
+  const full = { ...example, tax: { married: true, church: 9, other: '100', stockLoss: '', otherLoss: '', rate: '' }, vorabpauschale: { 2025: { gross: 10, taxed: 7, base: 'EUR' } }, newPapers: [{ key: 'NEW', price: 5 }] };
+  assert.deepEqual(JSON.parse(JSON.stringify(exportSettings(importSettings(full)))), full);
+  assert.throws(() => importSettings({ rules: [] })); assert.throws(() => importSettings(null));
+  assert.deepEqual(importSettings({ ...example, classes: { X: 'bad', Y: 'stock' } }).cls, { Y: 'stock' });
 });

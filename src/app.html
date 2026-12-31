@@ -13,9 +13,10 @@
 <body>
 <header class="top">
   <div class="brand"><h1>Мой IBKR простыми словами</h1><p class="lock">Работает без интернета. Отчёт никуда не отправляется.</p></div>
-  <div class="actions"><button id="pick" class="primary">Открыть PDF</button><input id="file" type="file" accept="application/pdf,.pdf" hidden></div>
+  <div class="actions"><button id="setload" class="link">Загрузить настройки</button><button id="setsave" class="link">Сохранить настройки</button><input id="setfile" type="file" accept=".json,application/json" hidden><button id="pick" class="primary">Открыть PDF</button><input id="file" type="file" accept="application/pdf,.pdf" hidden></div>
 </header>
 <main id="main">
+  <div id="setmsg" role="status"></div>
   <section id="welcome">
     <button id="drop" class="drop"><strong>Перетащи сюда PDF из Interactive Brokers</strong><span>или нажми и выбери файл</span></button>
     <p class="center"><button id="demo" class="link">Посмотреть на вымышленном примере</button></p>

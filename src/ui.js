@@ -6,7 +6,7 @@ import { summarize, holdings, gainOnSale, hasLots, rebalance } from './calc.js';
 import { CLASSES, guessClass, dividendsBySymbol, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from './germany.js';
 import { newNode, defaultRules, flat, leaves, unfilled, applyRules, autoAssign, plainTicker, sharesNow, targetInGroup } from './rules.js';
 import DEMO from 'demo-pdf';
-import PRESET from 'my-rules';
+import { exportSettings, importSettings } from './settings.js';
 
 globalThis.pdfjsWorker = pdfWorker; // разбор идёт в этой же странице, отдельный файл не нужен
 
@@ -71,7 +71,32 @@ async function open(bytes, demo = false) {
     fail('Не получилось открыть файл', 'Возможно, он повреждён, защищён паролем или это не PDF. Попробуй скачать его ещё раз.', false);
   }
 }
-const load = async (f) => f && open(new Uint8Array(await f.arrayBuffer()));
+const load = async (f) => {
+  if (!f) return;
+  if (/\.json$/i.test(f.name)) return loadSettings(f);
+  return open(new Uint8Array(await f.arrayBuffer()));
+};
+// ---------- файл личных настроек ----------
+const say = (html) => { $('#setmsg').innerHTML = html; };
+async function loadSettings(f) {
+  let next;
+  try { next = importSettings(JSON.parse(await f.text())); } catch { say('<p class="note bad"><b>Это не файл настроек.</b> Нужен файл .json, который сохранила эта страница. Текущие настройки не изменились.</p>'); return; }
+  if (settings.rules && !confirm('Заменить настройки на этой странице теми, что в файле?')) return;
+  settings = next;
+  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* не страшно */ }
+  say(`<p class="note ok">Настройки загружены из файла «${esc(f.name)}».${state.r ? '' : ' Теперь открой PDF с отчётом.'}</p>`);
+  if (state.r && !state.demo) go(state.tab);
+}
+$('#setload').onclick = () => $('#setfile').click();
+$('#setfile').onchange = (e) => { if (e.target.files[0]) loadSettings(e.target.files[0]); e.target.value = ''; };
+$('#setsave').onclick = () => {
+  if (!settings.rules && !settings.de) { say('<p class="note">Сохранять пока нечего. Сначала открой свой отчёт и заполни вкладку «Ребалансировка» или «Зафиксировать прибыль».</p>'); return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(exportSettings(settings), null, 2)], { type: 'application/json' }));
+  a.download = 'ib_helper_my_settings.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  say('<p class="note ok">Файл <b>ib_helper_my_settings.json</b> сохранён в загрузки. Храни его у себя и никуда не выкладывай.</p>');
+};
 $('#pick').onclick = $('#drop').onclick = () => $('#file').click();
 $('#file').onchange = (e) => { load(e.target.files[0]); e.target.value = ''; };
 $('#demo').onclick = () => open(DEMO.slice(), true);
@@ -199,7 +224,7 @@ function viewDiv(el) {
 }
 
 // ---------- Зафиксировать прибыль (Германия) ----------
-const classOf = (sym) => (state.demo ? state.cls ||= {} : settings.cls ||= {})[sym] || PRESET.cls?.[plainTicker(sym)] || guessClass(state.r, sym);
+const classOf = (sym) => (state.demo ? state.cls ||= {} : settings.cls ||= {})[sym] || (!state.demo && settings.cls?.[plainTicker(sym)]) || guessClass(state.r, sym);
 function viewTax(el) {
   const { r, s, hs } = state;
   const t = { married: false, church: 0, other: '', stockLoss: '', otherLoss: '', rate: '', ...(state.demo ? {} : settings.de) };
@@ -322,10 +347,7 @@ function demoRules() {
 function viewReb(el) {
   const { s, hs, r } = state;
   const box = state.demo ? (state.box ||= { ...demoRules(), targets: {}, extra: [], reb: {} }) : settings;
-  const version = JSON.stringify([PRESET.rules, !!PRESET.buyOnly]);
-  // новый личный шаблон заменяет правила, сохранённые от прежнего
-  if (!state.demo && PRESET.rules.length && box.preset !== version) { box.preset = version; box.rules = null; box.assign = {}; box.reb = { ...box.reb, buyOnly: !!PRESET.buyOnly }; }
-  box.rules ||= defaultRules(PRESET.rules); box.assign ||= {}; box.targets ||= {}; box.extra ||= [];
+  box.rules ||= defaultRules(); box.assign ||= {}; box.targets ||= {}; box.extra ||= [];
   const o = box.reb = { mode: 'rules', buyOnly: false, frac: false, min: '', ...(box.reb || {}) };
   const { rules, assign, targets } = box, byRules = o.mode === 'rules';
   box.extra = box.extra.filter((x) => !hs.some((h) => h.symbol === x.key));
@@ -345,7 +367,7 @@ function viewReb(el) {
   el.innerHTML = `
     <div class="row"><label class="c"><input type="radio" name="mode" value="rules"${byRules ? ' checked' : ''}><span>По группам (мои правила)</span></label><label class="c" style="margin-left:12px"><input type="radio" name="mode" value="paper"${byRules ? '' : ' checked'}><span>По каждой бумаге</span></label></div>
     ${byRules ? `<div class="card"><h2>Мои правила</h2>
-      <p>Проценты считаются внутри своей группы. 33/33/33 означает «поровну». Черта на полоске показывает, где должно быть.</p>
+      <p>Проценты считаются внутри своей группы. 50/50 и 1/1 значат одно и то же: поровну. Черта на полоске показывает, где должно быть.</p>
       <div class="scroll"><table class="tree"><tr><th>Группа</th><th>Должно быть</th><th class="l">Сейчас внутри группы</th><th>Станет</th><th></th></tr>
       ${rows.map(({ n, depth }) => `<tr><td style="padding-left:${depth * 22}px"><input type="text" data-name="${n.id}" value="${esc(n.name)}" placeholder="Впиши название" aria-label="Название группы"${depth ? '' : ' class="top0"'}></td><td><input type="number" min="0" step="any" data-w="${n.id}" value="${esc(n.w)}" placeholder="?" aria-label="Доля: ${esc(n.name || 'без названия')}"></td><td class="l"><div class="now"><span class="mini"><i data-bar="${n.id}"></i><u data-mark="${n.id}"></u></span><span data-now="${n.id}"></span></div></td><td data-then="${n.id}"></td><td><button class="link small" data-plus="${n.id}">+ часть</button><button class="link small" data-minus="${n.id}">убрать</button></td></tr>`).join('')}</table></div>
       <div class="row"><button id="plus0">Добавить группу</button><label class="f" style="margin:0 0 0 12px">Держать деньгами, %<input type="number" id="cashp" min="0" max="100" step="any" value="${esc(rules.cash)}"></label></div></div>
@@ -499,6 +521,6 @@ const DICT = [
 ];
 function viewDict(el) {
   el.innerHTML = `<div class="card"><h2>Слова из отчёта</h2><dl>${DICT.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></div>
-    <div class="card"><h2>Что запоминает эта страница</h2><p>Сам отчёт не сохраняется: закроешь вкладку, и его здесь больше нет. В браузере на этом компьютере остаются только налоговые настройки (лимит, убытки прошлых лет, Vorabpauschale), виды бумаг, правила и проценты для ребалансировки, тикеры к ним и цены бумаг, которых ещё нет в портфеле.</p><button id="forget">Стереть и это</button> <span id="forgot" role="status"></span></div>`;
+    <div class="card"><h2>Что запоминает эта страница</h2><p>Сам отчёт не сохраняется: закроешь вкладку, и его здесь больше нет. В браузере на этом компьютере остаются только налоговые настройки (лимит, убытки прошлых лет, Vorabpauschale), виды бумаг, правила и проценты для ребалансировки, тикеры к ним и цены бумаг, которых ещё нет в портфеле.</p><p>Чтобы не потерять настройки или перенести их на другой компьютер, нажми «Сохранить настройки» вверху. Получится файл, который можно загрузить обратно.</p><button id="forget">Стереть и это</button> <span id="forgot" role="status"></span></div>`;
   $('#forget').onclick = () => { settings = {}; try { localStorage.removeItem(KEY); } catch { /* пусто */ } $('#forgot').textContent = 'Стёрто.'; };
 }
