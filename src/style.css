@@ -30,6 +30,7 @@ table{border-collapse:collapse;width:100%;font-size:15px}
 th{font-weight:500;color:var(--ink2);font-size:13px;text-align:right;vertical-align:bottom;padding:6px 10px;border-bottom:1px solid var(--line)}
 td{text-align:right;padding:9px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:middle}
 th:first-child,td:first-child{text-align:left;padding-left:0;white-space:normal}th:last-child,td:last-child{padding-right:0}
+table.guide{margin-bottom:12px}table.guide td:first-child{width:38%}
 td.l,th.l{text-align:left;white-space:normal}
 tr.sum td{font-weight:600;border-bottom:0}
 td small,.bar small{display:block;color:var(--ink2);font-size:13px;line-height:1.35}

@@ -89,8 +89,8 @@ const showTip = (e) => {
 addEventListener('mousemove', showTip); addEventListener('focusin', showTip); addEventListener('scroll', () => { tip.hidden = true; }, true);
 
 // ---------- каркас ----------
-const TABS = { sum: 'Итоги', pos: 'Мои бумаги', div: 'Дивиденды и расходы', tax: 'Зафиксировать прибыль', reb: 'Ребалансировка', dict: 'Словарик' };
-const VIEWS = { sum: viewSum, pos: viewPos, div: viewDiv, tax: viewTax, reb: viewReb, dict: viewDict };
+const TABS = { sum: 'Итоги', pos: 'Мои бумаги', div: 'Дивиденды и расходы', tax: 'Зафиксировать прибыль', reb: 'Ребалансировка', files: 'Какие отчёты скачать', dict: 'Словарик' };
+const VIEWS = { sum: viewSum, pos: viewPos, div: viewDiv, tax: viewTax, reb: viewReb, files: viewFiles, dict: viewDict };
 function render() {
   const { r, demo } = state, el = $('#report');
   el.hidden = false;
@@ -335,6 +335,35 @@ function viewReb(el) {
   el.oninput = (e) => { if (!['nk', 'np'].includes(e.target.id)) calc(); };
   calc();
 }
+
+// ---------- Какие отчёты скачать ----------
+const GUIDE = `
+  <div class="card"><h2>Какие отчёты скачать</h2>
+    <p>Для этой страницы нужен один вид отчёта: <b>Activity Statement</b>. Меняется только период.</p>
+    <div class="scroll"><table class="guide"><tr><th>Что ты хочешь</th><th class="l">Какой период выбрать</th></tr>
+      <tr><td><b>Зафиксировать прибыль в этом году</b></td><td class="l"><b>Custom Date Range</b>: с 1 января по последний доступный день</td></tr>
+      <tr><td><b>Сделать ребалансировку</b></td><td class="l">Любой период, который кончается последним доступным днём. Подойдёт тот же файл</td></tr>
+      <tr><td><b>Увидеть итоги прошлого года</b></td><td class="l"><b>Annual</b> и нужный год</td></tr>
+    </table></div>
+    <h3>Как скачать</h3>
+    <ol>
+      <li>Зайди на сайт IBKR (Client Portal), лучше с компьютера.</li>
+      <li>Открой <b>Performance &amp; Reports → Statements</b>.</li>
+      <li>Выбери <b>Activity Statement</b> и период из таблицы выше.</li>
+      <li>Поставь язык <b>English</b> и формат <b>PDF</b>. На другом языке страница отчёт не прочитает.</li>
+      <li>Скачай файл и открой его здесь.</li>
+    </ol>
+    <p class="small muted">Один отчёт может охватывать не больше 365 дней. За несколько лет скачай несколько файлов и открывай их по одному.</p></div>
+  <div class="card"><h2>Что ещё пригодится для налогов</h2>
+    <p>Эти файлы лежат в разделе <b>Tax Documents</b>. Здесь они не разбираются, но могут понадобиться для декларации. Обычно они появляются в феврале и марте следующего года.</p>
+    <div class="scroll"><table class="guide"><tr><th>Файл</th><th class="l">Зачем он</th></tr>
+      <tr><td><b>Dividend Report</b></td><td class="l">Все дивиденды за год и удержанный с них налог</td></tr>
+      <tr><td><b>1042-S</b></td><td class="l">Доход из США и налог, который там удержали. Для тех, кто не платит налоги в США</td></tr>
+      <tr><td><b>1099</b></td><td class="l">То же для налогоплательщиков США</td></tr>
+    </table></div>
+    <p class="small muted">Набор файлов зависит от страны и от того, какой был доход. Если какого-то файла нет, возможно, он тебе не положен.</p></div>`;
+$('#guide').innerHTML = GUIDE;
+function viewFiles(el) { el.innerHTML = GUIDE; }
 
 // ---------- Словарик ----------
 const DICT = [
