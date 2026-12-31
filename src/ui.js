@@ -4,7 +4,9 @@ import { readPdf } from './pdf.js';
 import { parseStatement } from './parse.js';
 import { summarize, holdings, gainOnSale, hasLots, rebalance } from './calc.js';
 import { CLASSES, guessClass, dividendsBySymbol, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from './germany.js';
+import { newNode, defaultRules, flat, leaves, unfilled, applyRules, sharesNow, targetInGroup } from './rules.js';
 import DEMO from 'demo-pdf';
+import PRESET from 'my-rules';
 
 globalThis.pdfjsWorker = pdfWorker; // разбор идёт в этой же странице, отдельный файл не нужен
 
@@ -61,7 +63,7 @@ async function open(bytes, demo = false) {
     if (r.kind !== 'activity') return fail(...OTHER[r.kind]);
     if (r.nav.end === null && !r.positions.length) return fail('Не получилось прочитать отчёт', 'Файл похож на Activity Statement, но в нём не нашлись ни стоимость счёта, ни бумаги.');
     base = r.base;
-    Object.assign(state, { r, s: summarize(r), hs: holdings(r), demo, tab: 'sum', cls: {} });
+    Object.assign(state, { r, s: summarize(r), hs: holdings(r), demo, tab: 'sum', cls: {}, box: null });
     $('#error').innerHTML = ''; $('#welcome').hidden = true;
     render(); scrollTo(0, 0);
   } catch (e) {
@@ -313,72 +315,129 @@ function viewTax(el) {
 }
 
 // ---------- Ребалансировка ----------
+function demoRules() {
+  const vw = newNode('Весь мир', 60), tech = newNode('Технологии', 50), rest = newNode('Остальные', 50);
+  return { rules: { cash: 5, kids: [vw, newNode('Отдельные акции', 40, [tech, rest])] }, assign: { VWCE: vw.id, AAPL: tech.id, MSFT: tech.id, KO: rest.id, PFE: rest.id } };
+}
 function viewReb(el) {
   const { s, hs, r } = state;
-  const o = { buyOnly: false, frac: false, min: '', ...(settings.reb || {}) };
-  const targets = settings.targets || {};
-  if (state.extra === undefined || state.extraFor !== r) { state.extra = (state.demo ? [] : settings.extra || []).filter((x) => !hs.some((h) => h.symbol === x.key)); state.extraFor = r; state.add = ''; }
+  const box = state.demo ? (state.box ||= { ...demoRules(), targets: {}, extra: [], reb: {} }) : settings;
+  box.rules ||= defaultRules(PRESET); box.assign ||= {}; box.targets ||= {}; box.extra ||= [];
+  const o = box.reb = { mode: 'rules', buyOnly: false, frac: false, min: '', ...(box.reb || {}) };
+  const { rules, assign, targets } = box, byRules = o.mode === 'rules';
+  box.extra = box.extra.filter((x) => !hs.some((h) => h.symbol === x.key));
   // одна бумага может лежать в двух строках (например, в двух валютах) — считаем их вместе
   const map = new Map();
   for (const h of hs) if (h.unit && h.qty > 0) { const m = map.get(h.symbol); if (m) { m.value += h.valueBase; m.hs.push(h); } else map.set(h.symbol, { key: h.symbol, name: h.name, value: h.valueBase, unit: h.unit, hs: [h] }); }
-  const items = [...map.values()].sort((a, b) => b.value - a.value).concat(state.extra.map((x) => ({ key: x.key, name: 'Новая бумага', value: 0, unit: x.price, isNew: true, hs: [] })));
+  const items = [...map.values()].sort((a, b) => b.value - a.value).concat(box.extra.map((x) => ({ key: x.key, name: 'Новая бумага', value: 0, unit: x.price, isNew: true, hs: [] })));
   const total0 = items.reduce((a, i) => a + i.value, 0) + s.cash;
   const share = (i) => (total0 ? (i.value / total0) * 100 : 0);
-  const shorts = hs.some((h) => h.qty < 0);
+  const rows = flat(rules), ends = leaves(rules), isEnd = new Set(ends.map((x) => x.n.id));
+  const label = (x) => x.n.name || 'Без названия';
+  const path = (x) => { const p = x.parent && rows.find((y) => y.n === x.parent); return (p ? path(p) + ' → ' : '') + label(x); };
+  const find = (id) => rows.find((x) => x.n.id === id);
+  const slot = (x) => (isEnd.has(assign[x.key]) ? assign[x.key] : '');
+  const opts = ends.map((x) => [x.n.id, path(x)]);
   el.innerHTML = `
-    <div class="card"><h2>Каким должен быть портфель</h2>
-      <p>Со временем одни бумаги растут быстрее других, и доли сбиваются. Впиши, сколько процентов должна занимать каждая. Всё, что останется до 100%, будет деньгами.</p>
-      <div class="scroll"><table><tr><th>Бумага</th><th>Стоит</th><th>Сейчас</th><th>Должно быть, %</th><th>Что сделать</th><th>Станет</th></tr>
-      ${items.map((x, i) => `<tr><td><b>${esc(x.key)}</b>${x.isNew ? ` <button class="link small" data-del="${esc(x.key)}">убрать</button>` : ''}<small>${esc(x.name)}</small></td><td>${cur(x.value)}</td><td>${pct(share(x))}</td><td><input type="number" min="0" max="100" step="any" data-t="${i}" value="${esc(targets[x.key] ?? '')}" aria-label="Сколько процентов должно быть в ${esc(x.key)}"></td><td data-do="${i}"></td><td data-after="${i}"></td></tr>`).join('')}
-      <tr><td><b>Деньги</b></td><td>${cur(s.cash)}</td><td>${pct(total0 ? (s.cash / total0) * 100 : 0)}</td><td id="cashT"></td><td></td><td id="cashA"></td></tr></table></div>
-      <div class="row"><button id="asnow">Вписать как сейчас</button><button id="even">Всем поровну</button><button id="wipe">Очистить</button></div>
+    <div class="row"><label class="c"><input type="radio" name="mode" value="rules"${byRules ? ' checked' : ''}><span>По группам (мои правила)</span></label><label class="c" style="margin-left:12px"><input type="radio" name="mode" value="paper"${byRules ? '' : ' checked'}><span>По каждой бумаге</span></label></div>
+    ${byRules ? `<div class="card"><h2>Мои правила</h2>
+      <p>Проценты считаются внутри своей группы. 33/33/33 означает «поровну». Черта на полоске показывает, где должно быть.</p>
+      <div class="scroll"><table class="tree"><tr><th>Группа</th><th>Должно быть</th><th class="l">Сейчас внутри группы</th><th>Станет</th><th></th></tr>
+      ${rows.map(({ n, depth }) => `<tr><td style="padding-left:${depth * 22}px"><input type="text" data-name="${n.id}" value="${esc(n.name)}" placeholder="Впиши название" aria-label="Название группы"${depth ? '' : ' class="top0"'}></td><td><input type="number" min="0" step="any" data-w="${n.id}" value="${esc(n.w)}" placeholder="?" aria-label="Доля: ${esc(n.name || 'без названия')}"></td><td class="l"><div class="now"><span class="mini"><i data-bar="${n.id}"></i><u data-mark="${n.id}"></u></span><span data-now="${n.id}"></span></div></td><td data-then="${n.id}"></td><td><button class="link small" data-plus="${n.id}">+ часть</button><button class="link small" data-minus="${n.id}">убрать</button></td></tr>`).join('')}</table></div>
+      <div class="row"><button id="plus0">Добавить группу</button><label class="f" style="margin:0 0 0 12px">Держать деньгами, %<input type="number" id="cashp" min="0" max="100" step="any" value="${esc(rules.cash)}"></label></div></div>
+    <div class="card"><h2>Какая бумага к чему относится</h2>
+      <p>Выбери это один раз, дальше страница запомнит. Бумаги без группы не участвуют: их не предложат ни продать, ни купить.</p>`
+    : `<div class="card"><h2>Каким должен быть портфель</h2>
+      <p>Впиши, сколько процентов должна занимать каждая бумага. Всё, что останется до 100%, будет деньгами.</p>`}
+      <div class="scroll"><table><tr><th>Бумага</th><th>Стоит</th>${byRules ? '<th class="l">Группа</th>' : '<th>Сейчас</th><th>Должно быть, %</th>'}<th>Что сделать</th>${byRules ? '' : '<th>Станет</th>'}</tr>
+      ${items.map((x, i) => `<tr><td><b>${esc(x.key)}</b>${x.isNew ? ` <button class="link small" data-del="${esc(x.key)}">убрать</button>` : ''}<small>${esc(x.name)}</small></td><td>${cur(x.value)}</td>${byRules
+    ? `<td class="l"><select data-slot="${i}" style="width:100%;min-width:150px;max-width:340px" aria-label="Группа для ${esc(x.key)}"><option value="">Не участвует</option>${opts.map(([id, n]) => `<option value="${id}"${slot(x) === id ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></td>`
+    : `<td>${pct(share(x))}</td><td><input type="number" min="0" max="100" step="any" data-t="${i}" value="${esc(targets[x.key] ?? '')}" aria-label="Сколько процентов должно быть в ${esc(x.key)}"></td>`}<td data-do="${i}"></td>${byRules ? '' : `<td data-after="${i}"></td>`}</tr>`).join('')}
+      <tr><td><b>Деньги</b></td><td>${cur(s.cash)}</td>${byRules ? '<td></td><td></td>' : `<td>${pct(total0 ? (s.cash / total0) * 100 : 0)}</td><td id="cashT"></td><td></td><td id="cashA"></td>`}</tr></table></div>
+      ${byRules ? '' : '<div class="row"><button id="asnow">Вписать как сейчас</button><button id="even">Всем поровну</button><button id="wipe">Очистить</button></div>'}
       <details${state.addOpen ? ' open' : ''}><summary>Добавить бумагу, которой ещё нет</summary><div class="row"><label class="f">Тикер<input type="text" id="nk" maxlength="20" placeholder="VWCE"></label><label class="f">Цена одной штуки в ${esc(base)}<input type="number" id="np" min="0" step="any"></label><button id="nadd">Добавить</button></div></details></div>
     <div class="card"><h2>Как это сделать</h2>
-      <label class="f">Добавлю денег, ${esc(base)}<input type="number" id="add" min="0" step="any" value="${esc(state.add)}" placeholder="0"></label>
+      <label class="f">Добавлю денег, ${esc(base)}<input type="number" id="add" min="0" step="any" value="${esc(state.add ?? '')}" placeholder="0"></label>
       <label class="f">Не трогать, если меньше, ${esc(base)}<input type="number" id="min" min="0" step="any" value="${esc(o.min)}" placeholder="0"></label>
       <label class="c"><input type="checkbox" id="buyonly"${o.buyOnly ? ' checked' : ''}><span>Только докупать, ничего не продавать<br><small class="muted">Так не появится налог с продаж, но выравнивать доли придётся дольше.</small></span></label>
       <label class="c"><input type="checkbox" id="frac"${o.frac ? ' checked' : ''}><span>Можно покупать части акций</span></label></div>
     <div class="card" id="todo" aria-live="polite"></div>
-    ${shorts ? '<p class="note">В отчёте есть короткие позиции (бумаги, проданные в долг). В ребалансировке они не участвуют.</p>' : ''}`;
+    ${hs.some((h) => h.qty < 0) ? '<p class="note">В отчёте есть короткие позиции (бумаги, проданные в долг). В ребалансировке они не участвуют.</p>' : ''}`;
+  const out = $('#todo'), H = '<h2>Что купить и что продать</h2>';
+  const stop = (msg) => { $$('[data-do],[data-after],[data-then]', el).forEach((c) => { c.textContent = ''; }); if ($('#cashA')) $('#cashA').textContent = ''; out.innerHTML = H + msg; };
+  const paint = (attr, by) => { const sh = sharesNow(rules, (id) => items.reduce((a, x) => a + (slot(x) === id ? by(x) : 0), 0)); rows.forEach(({ n }) => { $(`[data-${attr}="${n.id}"]`).textContent = sh[n.id] === null ? 'пусто' : pct(sh[n.id]); }); return sh; };
   const calc = () => {
-    items.forEach((x, i) => { const v = $(`[data-t="${i}"]`).value; if (v === '') delete targets[x.key]; else targets[x.key] = v; x.target = Math.max(0, val($(`[data-t="${i}"]`))); });
+    let active = items, empty = [], notes = '';
+    items.forEach((x) => { x.target = 0; });
     Object.assign(o, { buyOnly: $('#buyonly').checked, frac: $('#frac').checked, min: $('#min').value }); state.add = $('#add').value;
-    if (!state.demo) Object.assign(settings, { targets, extra: state.extra }); settings.reb = o; save();
-    const out = $('#todo'), sum = items.reduce((a, x) => a + x.target, 0), blank = () => { $$('[data-do],[data-after]', el).forEach((c) => { c.textContent = ''; }); $('#cashA').textContent = ''; };
-    $('#cashT').textContent = pct(100 - sum);
-    if (!sum) { blank(); out.innerHTML = '<h2>Что купить и что продать</h2><p>Впиши проценты в таблице выше, и здесь появится список.</p>'; return; }
-    if (sum > 100.005) { blank(); out.innerHTML = `<h2>Что купить и что продать</h2><p class="note bad">Вместе получилось ${pct(sum, 2)}. Убери ${pct(sum - 100, 2)}, чтобы было не больше 100%.</p>`; return; }
-    const res = rebalance(items, { cash: s.cash, add: val($('#add')), buyOnly: o.buyOnly, fractional: o.frac, minTrade: val($('#min')) });
+    if (byRules) {
+      rows.forEach(({ n }) => { n.name = $(`[data-name="${n.id}"]`).value; n.w = $(`[data-w="${n.id}"]`).value; });
+      rules.cash = $('#cashp').value;
+      save();
+      const sh = paint('now', (x) => x.value);
+      rows.forEach(({ n, parent }) => {
+        const g = targetInGroup(parent || rules, n), m = $(`[data-mark="${n.id}"]`);
+        $(`[data-bar="${n.id}"]`).style.width = `${sh[n.id] || 0}%`;
+        m.hidden = g === null; m.style.left = `${g || 0}%`;
+      });
+      const bad = unfilled(rules);
+      active = items.filter(slot);
+      if (bad.length) return stop(`<p class="note">Впиши все проценты в ${bad.length > 1 ? 'группах' : 'группе'}: ${bad.map((x) => `<b>${esc(x)}</b>`).join(', ')}. Лишнюю строку можно убрать.</p>`);
+      if (!active.length) return stop('<p>Выбери группу для каждой бумаги, и здесь появится список.</p>');
+      empty = applyRules(rules, active, assign).empty;
+      const out0 = items.filter((x) => !slot(x));
+      if (empty.length) return stop(`<p class="note">Сначала выбери бумагу для каждой части. Пока ничего нет для: ${empty.map((n) => `<b>${esc(path(find(n.id)))}</b>`).join(', ')}.</p><p>Если такой бумаги ещё нет в портфеле, добавь её выше. Если часть не нужна, поставь ей 0 или убери.</p>`);
+      if (out0.length) notes += `<p class="small muted">Не участвуют: ${out0.map((x) => esc(x.key)).join(', ')}.</p>`;
+    } else {
+      items.forEach((x, i) => { const v = $(`[data-t="${i}"]`).value; if (v === '') delete targets[x.key]; else targets[x.key] = v; x.target = Math.max(0, val($(`[data-t="${i}"]`))); });
+      save();
+      const all = items.reduce((a, x) => a + x.target, 0);
+      $('#cashT').textContent = pct(100 - all);
+      if (!all) return stop('<p>Впиши проценты в таблице выше, и здесь появится список.</p>');
+      if (all > 100.005) return stop(`<p class="note bad">Вместе получилось ${pct(all, 2)}. Убери ${pct(all - 100, 2)}, чтобы было не больше 100%.</p>`);
+      const none = items.filter((x) => x.value > 0 && !(x.key in targets));
+      if (none.length && !o.buyOnly) notes += `<p class="note">Для ${none.map((x) => esc(x.key)).join(', ')} процент не вписан. Это считается как 0%, то есть продать всё.</p>`;
+    }
+    const res = rebalance(active, { cash: s.cash, add: val($('#add')), buyOnly: o.buyOnly, fractional: o.frac, minTrade: val($('#min')) });
     let gain = 0;
-    res.rows.forEach((x, i) => {
-      const n = Math.abs(x.units), acts = n > 1e-9;
-      $(`[data-do="${i}"]`).textContent = acts ? `${x.units > 0 ? 'купить' : 'продать'} ${num(n)}` : 'ничего'; $(`[data-after="${i}"]`).textContent = pct(x.after);
-      if (x.units < 0) { let need = n; for (const h of x.hs) { const q = Math.min(need, h.qty); gain += gainOnSale(h, q); need -= q; } }
+    items.forEach((x, i) => {
+      const y = res.rows.find((q) => q.key === x.key), n = Math.abs(y?.units || 0);
+      $(`[data-do="${i}"]`).textContent = !y ? '' : n > 1e-9 ? `${y.units > 0 ? 'купить' : 'продать'} ${num(n)}` : 'ничего';
+      if (!byRules) $(`[data-after="${i}"]`).textContent = pct(y.after);
+      if (y?.units < 0) { let need = n; for (const h of x.hs) { const q = Math.min(need, h.qty); gain += gainOnSale(h, q); need -= q; } }
     });
-    $('#cashA').textContent = pct(res.total ? (res.cashAfter / res.total) * 100 : 0);
+    if (byRules) paint('then', (x) => { const y = res.rows.find((q) => q.key === x.key); return y ? y.value + y.amount : 0; });
+    else $('#cashA').textContent = pct(res.total ? (res.cashAfter / res.total) * 100 : 0);
     const does = res.rows.filter((x) => Math.abs(x.units) > 1e-9).sort((a, b) => a.amount - b.amount);
-    const empty = items.filter((x) => x.value > 0 && !(x.key in targets));
-    out.innerHTML = `<h2>Что купить и что продать</h2>
-      ${empty.length && !o.buyOnly ? `<p class="note">Для ${empty.map((x) => esc(x.key)).join(', ')} процент не вписан. Это считается как 0%, то есть продать всё.</p>` : ''}
+    out.innerHTML = `${H}${notes}
       ${does.length ? `<ul class="todo">${does.map((x) => `<li><span class="verb">${x.units > 0 ? 'Купить' : 'Продать'}</span> <b>${esc(x.key)}</b>: ${num(Math.abs(x.units))} шт., примерно на ${cur(Math.abs(x.amount))}</li>`).join('')}</ul>
       <p>После этого свободных денег останется <b>${cur(res.cashAfter)}</b>.</p>` : `<p>Ничего делать не нужно${o.buyOnly ? ' или не хватает свободных денег на покупку' : ''}.</p>`}
       ${does.some((x) => x.amount < 0) ? `<p class="note">Эти продажи зафиксируют ${gain >= 0 ? 'прибыль' : 'убыток'} примерно <b>${cur(Math.abs(gain))}</b>. ${gain > 0 ? 'С неё может понадобиться заплатить налог. Сравни с остатком на вкладке «Зафиксировать прибыль».' : ''} Сначала продай, потом покупай.</p>` : ''}
       <p class="small muted">Расчёт по ценам и курсам на ${day(r.period.to)}. Перед сделкой проверь свежие цены. Комиссии не учтены.</p>`;
   };
-  const fill = (f) => { items.forEach((x, i) => { $(`[data-t="${i}"]`).value = f(x); }); calc(); };
-  $('#asnow').onclick = () => fill((x) => Math.floor(share(x) * 10) / 10);
-  $('#even').onclick = () => fill(() => Math.floor(1000 / items.length) / 10);
-  $('#wipe').onclick = () => fill(() => '');
+  const redo = () => { save(); viewReb(el); };
+  $$('[name=mode]', el).forEach((x) => { x.onchange = () => { o.mode = x.value; redo(); }; });
+  $$('[data-slot]', el).forEach((x) => { x.onchange = () => { assign[items[x.dataset.slot].key] = x.value; calc(); }; });
+  $$('[data-plus]', el).forEach((b) => { b.onclick = () => { find(b.dataset.plus).n.kids.push(newNode()); redo(); }; });
+  $$('[data-minus]', el).forEach((b) => { b.onclick = () => { const { n, parent } = find(b.dataset.minus), p = parent || rules; p.kids = p.kids.filter((k) => k !== n); redo(); }; });
+  // названия групп видны и в списке у бумаг, поэтому обновляем его после правки
+  $$('[data-name]', el).forEach((x) => { x.onchange = () => { calc(); $$('[data-slot] option', el).forEach((q) => { const f = q.value && find(q.value); if (f) q.textContent = path(f); }); }; });
+  if (byRules) $('#plus0').onclick = () => { rules.kids.push(newNode()); redo(); };
+  else {
+    const fill = (f) => { items.forEach((x, i) => { $(`[data-t="${i}"]`).value = f(x); }); calc(); };
+    $('#asnow').onclick = () => fill((x) => Math.floor(share(x) * 10) / 10);
+    $('#even').onclick = () => fill(() => Math.floor(1000 / items.length) / 10);
+    $('#wipe').onclick = () => fill(() => '');
+  }
   $('#nadd').onclick = () => {
     const key = $('#nk').value.trim().toUpperCase(), price = val($('#np'));
     if (!key || !(price > 0)) { ($('#nk').value.trim() ? $('#np') : $('#nk')).focus(); return; }
     state.addOpen = true;
-    if (!items.some((x) => x.key === key)) state.extra.push({ key, price });
-    calc(); viewReb(el);
+    if (!items.some((x) => x.key === key)) box.extra.push({ key, price });
+    redo();
   };
-  $$('[data-del]', el).forEach((b) => { b.onclick = () => { state.extra = state.extra.filter((x) => x.key !== b.dataset.del); delete targets[b.dataset.del]; settings.extra = state.extra; save(); viewReb(el); }; });
-  settings.targets = targets;
-  el.oninput = (e) => { if (!['nk', 'np'].includes(e.target.id)) calc(); };
+  $$('[data-del]', el).forEach((b) => { b.onclick = () => { box.extra = box.extra.filter((x) => x.key !== b.dataset.del); delete targets[b.dataset.del]; delete assign[b.dataset.del]; redo(); }; });
+  el.oninput = (e) => { if (!['nk', 'np'].includes(e.target.id) && !e.target.matches('select,[type=radio]')) calc(); };
   calc();
 }
 
@@ -436,6 +495,6 @@ const DICT = [
 ];
 function viewDict(el) {
   el.innerHTML = `<div class="card"><h2>Слова из отчёта</h2><dl>${DICT.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></div>
-    <div class="card"><h2>Что запоминает эта страница</h2><p>Сам отчёт не сохраняется: закроешь вкладку, и его здесь больше нет. В браузере на этом компьютере остаются только налоговые настройки (лимит, убытки прошлых лет, Vorabpauschale), виды бумаг, проценты для ребалансировки, тикеры к ним и цены бумаг, которых ещё нет в портфеле.</p><button id="forget">Стереть и это</button> <span id="forgot" role="status"></span></div>`;
-  $('#forget').onclick = () => { settings = {}; state.extra = undefined; try { localStorage.removeItem(KEY); } catch { /* пусто */ } $('#forgot').textContent = 'Стёрто.'; };
+    <div class="card"><h2>Что запоминает эта страница</h2><p>Сам отчёт не сохраняется: закроешь вкладку, и его здесь больше нет. В браузере на этом компьютере остаются только налоговые настройки (лимит, убытки прошлых лет, Vorabpauschale), виды бумаг, правила и проценты для ребалансировки, тикеры к ним и цены бумаг, которых ещё нет в портфеле.</p><button id="forget">Стереть и это</button> <span id="forgot" role="status"></span></div>`;
+  $('#forget').onclick = () => { settings = {}; try { localStorage.removeItem(KEY); } catch { /* пусто */ } $('#forgot').textContent = 'Стёрто.'; };
 }

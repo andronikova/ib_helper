@@ -6,6 +6,7 @@ import { readPdf } from '../src/pdf.js';
 import { parseStatement, tail, toNumber } from '../src/parse.js';
 import { summarize, holdings, gainOnSale, rebalance } from '../src/calc.js';
 import { guessClass, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from '../src/germany.js';
+import { newNode, defaultRules, flat, leafShares, unfilled, applyRules, sharesNow } from '../src/rules.js';
 
 const load = async (f) => parseStatement(await readPdf(pdfjs, new Uint8Array(readFileSync(new URL(`fixtures/${f}`, import.meta.url)))));
 const close = (a, b, e = 0.02) => assert.ok(Math.abs(a - b) <= e, `${a} ≈ ${b}`);
@@ -105,4 +106,22 @@ test('другие файлы узнаются, а не читаются как 
   assert.equal(parseStatement(page('Dividend Report 2025')).kind, 'dividend-report');
   assert.equal(parseStatement(page('Счёт за воду')).kind, 'unknown');
   assert.equal(parseStatement([{ width: 600, items: [] }]).kind, 'scan');
+});
+
+test('правила по группам', () => {
+  assert.deepEqual(unfilled(defaultRules()), ['Портфель']);
+  const d = defaultRules([['Акции', 70, [['США', 60, [['Момент', 33], ['Б', 33], ['В', 33]]], ['Япония', 40]]], ['Облигации', 30, [['Европа', 1], ['Г', 1]]]]);
+  assert.deepEqual(unfilled(d), []);
+  const id = (n) => flat(d).find((x) => x.n.name === n).n.id, sh = leafShares(d);
+  close(sh[id('Момент')], 70 * 0.6 / 3, 1e-9); close(sh[id('Япония')], 28, 1e-9); close(sh[id('Европа')], 15, 1e-9);
+  close(Object.values(sh).reduce((a, b) => a + b), 100, 1e-9);
+  d.cash = 5; close(Object.values(leafShares(d)).reduce((a, b) => a + b), 95, 1e-9);
+
+  const a = newNode('A', 70), b = newNode('B', 30), rules = { cash: 0, kids: [a, b] };
+  const items = [{ key: 'X', value: 600, unit: 1 }, { key: 'Y', value: 200, unit: 1 }, { key: 'Z', value: 200, unit: 1 }];
+  const assign = { X: a.id, Y: a.id, Z: b.id };
+  assert.deepEqual(applyRules(rules, items, assign).empty, []);
+  assert.deepEqual(rebalance(items, { cash: 0 }).rows.map((x) => x.units), [-75, -25, 100]);
+  assert.equal(sharesNow(rules, (i) => (i === a.id ? 800 : 200))[a.id], 80);
+  assert.equal(applyRules(rules, items.slice(0, 2), assign).empty[0], b);
 });

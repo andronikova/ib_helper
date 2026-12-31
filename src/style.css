@@ -56,3 +56,7 @@ summary{cursor:pointer;color:var(--accent)}details{margin-top:10px}
 #tip{position:fixed;z-index:9;max-width:280px;background:var(--ink);color:var(--bg);padding:8px 10px;border-radius:6px;font-size:14px;pointer-events:none}
 @media(max-width:560px){.bar{grid-template-columns:84px 1fr 86px;gap:8px;font-size:14px}.lead{font-size:18px}.card{padding:16px}}
 @media print{.top .actions,[role=tablist],button{display:none}body{background:#fff}}
+.tree input[type=text]{width:190px}.tree input.top0{font-weight:600}.tree input[type=number]{width:76px}.tree button{padding:4px 6px}
+.now{display:flex;align-items:center;gap:10px;min-width:190px;font-variant-numeric:tabular-nums}
+.mini{position:relative;flex:1;height:8px;border-radius:4px;background:color-mix(in srgb,var(--plus) 22%,var(--surface))}.mini i{display:block;height:100%;border-radius:4px;background:var(--plus)}.mini u{position:absolute;top:-4px;width:2px;height:16px;margin-left:-1px;background:var(--ink)}
+input[type=radio]{accent-color:var(--accent)}label.c input[type=radio]{min-height:0}

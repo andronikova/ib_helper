@@ -2,3 +2,4 @@ node_modules/
 *.pdf
 !tests/fixtures/*.pdf
 *.csv
+my/
