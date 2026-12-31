@@ -11,7 +11,7 @@ export function defaultRules(preset) {
   return { cash: 0, kids: make(preset?.length ? preset : [['Акции', ''], ['Облигации', '']]) };
 }
 
-// IBKR иногда дописывает к тикеру строчную букву биржи: SXR1d
+// IBKR иногда дописывает к тикеру строчную букву биржи: ABCDd
 export const plainTicker = (s) => s.replace(/[a-z]$/, '');
 /** Раскладывает новые бумаги по частям, если их тикеры указаны в шаблоне. Выбор человека не трогает. */
 export function autoAssign(rules, keys, assign) {
