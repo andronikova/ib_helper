@@ -1,4 +1,4 @@
-// Простое чтение и запись CSV: кавычки, переносы внутри ячеек, разделитель «,» или «;».
+// Простое чтение CSV: кавычки, переносы внутри ячеек, разделитель «,» или «;».
 export function readCsv(text) {
   text = text.replace(/^\uFEFF/, '');
   const first = text.slice(0, text.search(/[\r\n]|$/)).replace(/"[^"]*"/g, '');
@@ -19,5 +19,3 @@ export function readCsv(text) {
   if (cell || row.length) endRow();
   return { rows, sep };
 }
-// BOM нужен, чтобы Excel правильно показал русские буквы
-export const writeCsv = (rows) => '\uFEFF' + rows.map((r) => r.map((c) => (/[",;\t\r\n]/.test(c = String(c ?? '')) ? `"${c.replace(/"/g, '""')}"` : c)).join(',')).join('\r\n') + '\r\n';

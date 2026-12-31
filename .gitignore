@@ -8,4 +8,3 @@ my/
 ib_helper_my_settings*
 !ib_helper_my_settings.example.js
 !tests/fixtures/*.csv
-!ib_helper_my_settings.example.csv

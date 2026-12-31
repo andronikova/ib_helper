@@ -7,7 +7,7 @@ import { summarize, holdings, gainOnSale, hasLots, rebalance } from './calc.js';
 import { CLASSES, guessClass, dividendsBySymbol, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from './germany.js';
 import { newNode, defaultRules, flat, leaves, unfilled, applyRules, autoAssign, plainTicker, sharesNow, targetInGroup } from './rules.js';
 import DEMO from 'demo-pdf';
-import { importSettings, toFile, fromFile, FILE_NAME, toCsv, fromCsv, isSettingsCsv, CSV_NAME } from './settings.js';
+import { importSettings, toFile, fromFile, FILE_NAME } from './settings.js';
 
 globalThis.pdfjsWorker = pdfWorker; // разбор идёт в этой же странице, отдельный файл не нужен
 
@@ -93,13 +93,12 @@ const load = async (f) => {
   if (!f) return;
   if (/\.(js|json)$/i.test(f.name)) return loadSettings(f);
   const bytes = new Uint8Array(await f.arrayBuffer());
-  if (isSettingsCsv(new TextDecoder().decode(bytes.subarray(0, 200)))) return loadSettings(f);
   return open(bytes);
 };
 // Можно выбрать сразу два файла: настройки и отчёт. Настройки читаем первыми.
 const loadAll = async (files) => {
   const mine = [], rest = [];
-  for (const f of files) (/\.(js|json)$/i.test(f.name) || isSettingsCsv(await f.slice(0, 200).text()) ? mine : rest).push(f);
+  for (const f of files) (/\.(js|json)$/i.test(f.name) ? mine : rest).push(f);
   for (const f of mine) await load(f);
   if (rest.length) await load(rest[0]);
 };
@@ -107,7 +106,7 @@ const loadAll = async (files) => {
 const say = (html) => { $('#setmsg').innerHTML = html; };
 async function loadSettings(f) {
   let next;
-  try { const t = await f.text(); next = importSettings(isSettingsCsv(t) ? fromCsv(t) : fromFile(t)); } catch (e) { say(e.why ? `<p class="note bad"><b>В таблице настроек ошибка.</b> ${esc(e.why)} Текущие настройки не изменились.</p>` : '<p class="note bad"><b>Это не файл настроек.</b> Нужен файл, который сохранила эта страница. Текущие настройки не изменились.</p>'); return; }
+  try { next = importSettings(fromFile(await f.text())); } catch { say('<p class="note bad"><b>Это не файл настроек.</b> Нужен файл, который сохранила эта страница. Текущие настройки не изменились.</p>'); return; }
   if (settings.rules && !confirm('Заменить настройки на этой странице теми, что в файле?')) return;
   settings = next;
   try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* не страшно */ }
@@ -118,20 +117,13 @@ if (fromFolder === 'ok') say('<p class="note ok">Настройки взяты �
 if (fromFolder === 'bad') say(`<p class="note bad">Файл <b>${FILE_NAME}</b> рядом со страницей не похож на файл настроек. Он не использован.</p>`);
 $('#setload').onclick = () => $('#setfile').click();
 $('#setfile').onchange = (e) => { if (e.target.files[0]) loadSettings(e.target.files[0]); e.target.value = ''; };
-function download(name, text, type) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type }));
-  a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-}
 $('#setsave').onclick = () => {
   if (!settings.rules && !settings.de) { say('<p class="note">Сохранять пока нечего. Сначала открой свой отчёт и заполни вкладку «Ребалансировка» или «Зафиксировать прибыль».</p>'); return; }
-  download(CSV_NAME, toCsv(settings), 'text/csv');
-  say(`<p class="note ok">Файл <b>${CSV_NAME}</b> сохранён в загрузки. Его можно править в Excel или Google Таблицах и загрузить обратно. Никуда его не выкладывай.<br><button class="link" id="savejs">Сохранить ещё и файл, который подключается сам</button></p>`);
-  $('#savejs').onclick = () => {
-    download(FILE_NAME, toFile(settings), 'text/javascript');
-    say(`<p class="note ok">Файл <b>${FILE_NAME}</b> сохранён в загрузки. Положи его в папку со страницей вместо старого. Имя должно быть точно таким, без «(1)». Никуда его не выкладывай.</p>`);
-  };
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([toFile(settings)], { type: 'text/javascript' }));
+  a.download = FILE_NAME; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  say(`<p class="note ok">Файл <b>${FILE_NAME}</b> сохранён в загрузки. Положи его в папку со страницей вместо старого, и он будет подключаться сам. Имя должно быть точно таким, без «(1)». Никуда его не выкладывай.</p>`);
 };
 $('#pick').onclick = $('#drop').onclick = () => $('#file').click();
 $('#file').onchange = (e) => { loadAll([...e.target.files]).finally(() => { e.target.value = ''; }); };
@@ -558,6 +550,6 @@ const DICT = [
 ];
 function viewDict(el) {
   el.innerHTML = `<div class="card"><h2>Слова из отчёта</h2><dl>${DICT.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></div>
-    <div class="card"><h2>Что запоминает эта страница</h2><p>Сам отчёт не сохраняется: закроешь вкладку, и его здесь больше нет. В браузере на этом компьютере остаются только налоговые настройки (лимит, убытки прошлых лет, Vorabpauschale), виды бумаг, правила и проценты для ребалансировки, тикеры к ним и цены бумаг, которых ещё нет в портфеле.</p><p>Чтобы не потерять настройки или перенести их на другой компьютер, нажми «Сохранить настройки» вверху. Получится таблица CSV, которую можно загрузить обратно.</p><button id="forget">Стереть и это</button> <span id="forgot" role="status"></span></div>`;
+    <div class="card"><h2>Что запоминает эта страница</h2><p>Сам отчёт не сохраняется: закроешь вкладку, и его здесь больше нет. В браузере на этом компьютере остаются только налоговые настройки (лимит, убытки прошлых лет, Vorabpauschale), виды бумаг, правила и проценты для ребалансировки, тикеры к ним и цены бумаг, которых ещё нет в портфеле.</p><p>Чтобы не потерять настройки или перенести их на другой компьютер, нажми «Сохранить настройки» вверху. Получится файл: положи его в папку со страницей, и он подключится сам.</p><button id="forget">Стереть и это</button> <span id="forgot" role="status"></span></div>`;
   $('#forget').onclick = () => { settings = {}; try { localStorage.removeItem(KEY); localStorage.removeItem(FILE_KEY); } catch { /* пусто */ } $('#forgot').textContent = window.IB_HELPER_SETTINGS ? 'Стёрто. Файл настроек в папке остался, при следующем открытии страница возьмёт его снова.' : 'Стёрто.'; };
 }
