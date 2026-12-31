@@ -521,8 +521,9 @@ function viewReb(el) {
       <tr><td><b>Деньги</b></td><td>${cur(s.cash)}</td>${byRules ? '<td></td><td></td>' : `<td>${pct(total0 ? (s.cash / total0) * 100 : 0)}</td><td id="cashT"></td><td></td><td id="cashA"></td>`}</tr></table></div>
       ${byRules ? '' : '<div class="row"><button id="asnow">Вписать как сейчас</button><button id="even">Всем поровну</button><button id="wipe">Очистить</button></div>'}
       <details${state.addOpen ? ' open' : ''}><summary>Добавить бумагу, которой ещё нет</summary><div class="row"><label class="f">Тикер<input type="text" id="nk" maxlength="20" placeholder="VWCE"></label><label class="f">Цена одной штуки в ${esc(base)}<input type="number" id="np" min="0" step="any"></label><button id="nadd">Добавить</button></div></details></div>
-    <div class="card"><h2>Как это сделать</h2>
-      <label class="f">Добавлю денег, ${esc(base)}<input type="number" id="add" min="0" step="any" value="${esc(state.add ?? '')}" placeholder="0"></label>
+    <div class="card"><h2>Сколько денег вложить</h2>
+      <p>Свободные деньги из отчёта: <b>${cur(s.cash)}</b> на ${day(r.period.to)}. Они уже учтены, вписывать их не нужно.</p>
+      <label class="f">Пополню счёт ещё на, ${esc(base)} (необязательно)<input type="number" id="add" min="0" step="any" value="${esc(state.add ?? '')}" placeholder="0"></label>
       <label class="f">Не трогать, если меньше, ${esc(base)}<input type="number" id="min" min="0" step="any" value="${esc(o.min)}" placeholder="0"></label>
       <label class="c"><input type="checkbox" id="buyonly"${o.buyOnly ? ' checked' : ''}><span>Только докупать, ничего не продавать<br><small class="muted">Так не появится налог с продаж, но выравнивать доли придётся дольше.</small></span></label>
       <label class="c"><input type="checkbox" id="frac"${o.frac ? ' checked' : ''}><span>Можно покупать части акций</span></label></div>
@@ -573,8 +574,9 @@ function viewReb(el) {
     });
     if (byRules) paint('then', (x) => { const y = res.rows.find((q) => q.key === x.key); return y ? y.value + y.amount : 0; });
     else $('#cashA').textContent = pct(res.total ? (res.cashAfter / res.total) * 100 : 0);
+    const plus = val($('#add'));
     const does = res.rows.filter((x) => Math.abs(x.units) > 1e-9).sort((a, b) => a.amount - b.amount);
-    out.innerHTML = `${H}${notes}
+    out.innerHTML = `${H}<p>Свободно <b>${cur(s.cash)}</b>${plus ? ` + пополнение <b>${cur(plus)}</b> = <b>${cur(s.cash + plus)}</b>` : ''}.${+rules.cash > 0 && byRules ? ` Из них оставляем деньгами ${pct(+rules.cash)} портфеля.` : ''}</p>${notes}
       ${does.length ? `<ul class="todo">${does.map((x) => `<li><span class="verb">${x.units > 0 ? 'Купить' : 'Продать'}</span> <b>${esc(x.key)}</b>: ${num(Math.abs(x.units))} шт., примерно на ${cur(Math.abs(x.amount))}</li>`).join('')}</ul>
       <p>После этого свободных денег останется <b>${cur(res.cashAfter)}</b>.</p>` : `<p>Ничего делать не нужно${o.buyOnly ? ' или не хватает свободных денег на покупку' : ''}.</p>`}
       ${does.some((x) => x.amount < 0) ? `<p class="note">Эти продажи зафиксируют ${gain >= 0 ? 'прибыль' : 'убыток'} примерно <b>${cur(Math.abs(gain))}</b>. ${gain > 0 ? 'С неё может понадобиться заплатить налог. Сравни с остатком на вкладке «Зафиксировать прибыль».' : ''} Сначала продай, потом покупай.</p>` : ''}
