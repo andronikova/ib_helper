@@ -3,7 +3,7 @@ import * as pdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import { readPdf } from './pdf.js';
 import { parseCsvStatement } from './parsecsv.js';
 import { parseStatement } from './parse.js';
-import { summarize, holdings, gainOnSale, hasLots, rebalance } from './calc.js';
+import { summarize, holdings, gainOnSale, hasLots, rebalance, joinReports } from './calc.js';
 import { CLASSES, guessClass, dividendsBySymbol, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from './germany.js';
 import { newNode, defaultRules, flat, leaves, unfilled, applyRules, autoAssign, plainTicker, sharesNow, targetInGroup } from './rules.js';
 import DEMO from 'demo-pdf';
@@ -69,38 +69,41 @@ function fail(title, text, needsStatement = true) {
   $('#error').innerHTML = `<div class="note bad"><b>${esc(title)}.</b> ${esc(text)}${needsStatement ? '<br>Для разбора нужен <b>Activity Statement</b>. Как его скачать, написано ниже.' : ''}</div>`;
   $('#error').scrollIntoView({ block: 'nearest' });
 }
-async function open(bytes, demo = false) {
-  $('#error').innerHTML = '<p class="center">Читаю файл…</p>';
-  try {
-    const isPdf = new TextDecoder('latin1').decode(bytes.subarray(0, 1024)).includes('%PDF');
-    const r = !isPdf ? parseCsvStatement(new TextDecoder().decode(bytes)) : parseStatement(await readPdf(pdfjs, bytes, (update, reason) => {
-      const p = prompt(reason === 2 ? 'Пароль не подошёл. Попробуй ещё раз:' : 'Файл защищён паролем. Введи пароль:');
-      if (p === null) throw new Error('password');
-      update(p);
-    }));
-    if (r.kind !== 'activity') return fail(...OTHER[r.kind]);
-    if (r.nav.end === null && !r.positions.length) return fail('Не получилось прочитать отчёт', 'Файл похож на Activity Statement, но в нём не нашлись ни стоимость счёта, ни бумаги.');
-    base = r.base;
-    Object.assign(state, { r, s: summarize(r), hs: holdings(r), demo, tab: 'sum', cls: {}, box: null });
-    $('#error').innerHTML = ''; $('#welcome').hidden = true;
-    render(); scrollTo(0, 0);
-  } catch (e) {
-    console.error(e);
-    fail('Не получилось открыть файл', 'Возможно, он повреждён, защищён паролем или это не отчёт IBKR. Попробуй скачать его ещё раз.', false);
-  }
+async function read(bytes) {
+  const isPdf = new TextDecoder('latin1').decode(bytes.subarray(0, 1024)).includes('%PDF');
+  const r = !isPdf ? parseCsvStatement(new TextDecoder().decode(bytes)) : parseStatement(await readPdf(pdfjs, bytes, (update, reason) => {
+    const p = prompt(reason === 2 ? 'Пароль не подошёл. Попробуй ещё раз:' : 'Файл защищён паролем. Введи пароль:');
+    if (p === null) throw new Error('password');
+    update(p);
+  }));
+  if (r.kind !== 'activity') throw Object.assign(new Error('kind'), { why: OTHER[r.kind] });
+  if (r.nav.end === null && !r.positions.length) throw Object.assign(new Error('empty'), { why: ['Не получилось прочитать отчёт', 'Файл похож на Activity Statement, но в нём не нашлись ни стоимость счёта, ни бумаги.'] });
+  return { r, s: summarize(r) };
 }
-const load = async (f) => {
-  if (!f) return;
-  if (/\.(js|json)$/i.test(f.name)) return loadSettings(f);
-  const bytes = new Uint8Array(await f.arrayBuffer());
-  return open(bytes);
-};
-// Можно выбрать сразу два файла: настройки и отчёт. Настройки читаем первыми.
+/** files: [{ name, bytes }]. Несколько отчётов складываются в общий итог, остальные вкладки берут самый свежий. */
+async function open(files, demo = false) {
+  $('#error').innerHTML = '<p class="center">Читаю…</p>';
+  const list = [];
+  for (const { name, bytes } of files) {
+    try { list.push(await read(bytes)); } catch (e) {
+      const which = files.length > 1 ? `Файл «${name}»: ` : '';
+      if (e.why) return fail(e.why[0], which + e.why[1]);
+      console.error(e);
+      return fail('Не получилось открыть файл', `${which}возможно, он повреждён, защищён паролем или это не отчёт IBKR. Попробуй скачать его ещё раз.`, false);
+    }
+  }
+  const all = joinReports(list), { r, s } = all.main;
+  base = r.base;
+  Object.assign(state, { r, s, hs: holdings(r), all, demo, tab: 'sum', cls: {}, box: null });
+  $('#error').innerHTML = ''; $('#welcome').hidden = true;
+  render(); scrollTo(0, 0);
+}
+// Можно выбрать сразу несколько отчётов и файл настроек. Настройки читаем первыми.
 const loadAll = async (files) => {
   const mine = [], rest = [];
   for (const f of files) (/\.(js|json)$/i.test(f.name) ? mine : rest).push(f);
-  for (const f of mine) await load(f);
-  if (rest.length) await load(rest[0]);
+  for (const f of mine) await loadSettings(f);
+  if (rest.length) await open(await Promise.all(rest.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))));
 };
 // ---------- файл личных настроек ----------
 const say = (html) => { $('#setmsg').innerHTML = html; };
@@ -127,7 +130,7 @@ $('#setsave').onclick = () => {
 };
 $('#pick').onclick = $('#drop').onclick = () => $('#file').click();
 $('#file').onchange = (e) => { loadAll([...e.target.files]).finally(() => { e.target.value = ''; }); };
-$('#demo').onclick = () => open(DEMO.slice(), true);
+$('#demo').onclick = () => open([{ name: 'demo.pdf', bytes: DEMO.slice() }], true);
 addEventListener('dragover', (e) => { e.preventDefault(); $('#drop').classList.add('over'); });
 addEventListener('dragleave', () => $('#drop').classList.remove('over'));
 addEventListener('drop', (e) => { e.preventDefault(); $('#drop').classList.remove('over'); loadAll([...e.dataTransfer.files]); });
@@ -155,6 +158,7 @@ function render() {
   el.innerHTML = `
     ${demo ? '<p class="note">Это вымышленный пример. Чтобы увидеть свои цифры, нажми «Открыть отчёт».</p>' : ''}
     <p class="muted" style="margin:0">Отчёт: ${day(r.period.from)}${r.period.to !== r.period.from ? ` – ${day(r.period.to)}` : ''}. Все суммы в ${esc(base)}, если не указано другое.</p>
+    ${state.all.years.filter((x) => x.r !== r && x.r.checks.some((c) => !c.ok)).map((x) => `<p class="note bad">Отчёт ${day(x.r.period.from)} – ${day(x.r.period.to)}: цифры не сошлись с итогами в нём. Общему итогу доверять нельзя.</p>`).join('')}
     ${bad.length ? `<div class="note bad"><b>Часть цифр может быть прочитана неверно.</b> Они не сошлись с итогами в самом отчёте. Не принимай по ним решений, сверься с самим отчётом.${checksTable()}</div>`
     : checked ? `<details class="small"><summary>Проверено: цифры сошлись с итогами в отчёте</summary>${checksTable()}</details>`
       : '<div class="note bad">В отчёте не нашлось итогов для сверки. Проверь цифры по самому отчёту.</div>'}
@@ -213,13 +217,40 @@ function viewSum(el) {
   const lost = year.filter((x) => x.total < 0), lostSum = lost.reduce((a, x) => a + x.total, 0);
   const net = s.put - s.took, { from, to } = r.period;
   const when = !from ? 'За период отчёта' : from === to ? `За ${day(to)}` : `С ${day(from)} по ${day(to)}`;
-  el.innerHTML = `
+  el.innerHTML = `${allTime()}
     <div class="card"><p class="lead">${when} на счёте стало ${diff >= 0 ? 'больше' : 'меньше'} на <b>${cur(Math.abs(diff))}</b>.
       ${Math.abs(net) >= 1 ? `Из них ${net > 0 ? `<b>${cur(net)}</b> добавлено тобой (пополнения минус снятия)` : `<b>${cur(-net)}</b> снято тобой (снятия минус пополнения)`}, а сами вложения` : 'Вложения'} ${won ? 'заработали' : 'потеряли'} <b>${cur(Math.abs(s.profit))}</b>.</p></div>
     <div class="tiles"><div><span>Было${from ? `<br>на начало ${day(from)}` : ''}</span><b>${cur(s.start)}</b></div><div><span>Внесено</span><b>${cur(s.put)}</b></div><div><span>Снято</span><b>${cur(s.took)}</b></div><div><span>${won ? 'Заработано' : 'Потеряно'}</span><b>${signed(s.profit)}</b></div><div><span>Стало${to ? `<br>на конец ${day(to)}` : ''}</span><b>${cur(s.end)}</b></div></div>
     ${r.nav.twr !== null ? `<p class="muted">Доходность за период: ${pct(r.nav.twr, 2)}. Её посчитал IBKR так, чтобы пополнения и снятия на неё не влияли.</p>` : ''}
     <div class="card"><h2>Из чего сложился результат</h2><div class="scroll"><table>${s.parts.filter((p) => Math.abs(p.value) >= 0.005).map((p) => { const x = partOf(p.label); return `<tr><td>${x ? x[1] : esc(p.label)}<small>${x ? x[2] : 'Так эта строка называется в отчёте.'}</small></td><td>${signed(p.value, base, 2)}</td></tr>`; }).join('')}<tr class="sum"><td>Итого</td><td>${signed(s.profit, base, 2)}</td></tr></table></div></div>
     ${top.length ? `<div class="card"><h2>Кто заработал, а кто потерял</h2><p class="muted">Результат каждой бумаги за эти же даты, а не с момента покупки. Без дивидендов. ${lost.length ? `Бумаг в минусе: ${lost.length}, вместе ${cur(lostSum)}.` : 'Ни одна бумага не ушла в минус.'}${year.length > 16 ? ' Показаны 8 лучших и 8 худших.' : ''}</p>${bars(top.map((x) => ({ name: x.symbol, sub: nameOf(x.symbol), v: x.total, tip: `${nameOf(x.symbol) || x.symbol}: ${signed(x.total, base, 2)} за период` })))}</div>` : ''}`;
+  if ($('#howall')) $('#howall').onclick = () => go('files');
+}
+
+const PROBLEM = {
+  empty: () => 'в одном из файлов нет дат или стоимости счёта.',
+  currency: () => 'у них разная основная валюта.',
+  overlap: (a, b) => `они перекрываются: один кончается ${day(a.to)}, а следующий начинается ${day(b.from)}.`,
+  gap: (a, b) => `между ними пропуск: с ${day(a.to)} до ${day(b.from)}. Добавь отчёт за эти даты.`,
+  differs: (a, b) => `на ${day(a.to)} и на ${day(b.from)} стоимость счёта не совпадает. Возможно, это разные счета.`,
+};
+/** Общий итог по нескольким отчётам или подсказка, как его получить. */
+function allTime() {
+  const { years, total, problem } = state.all, { from, to } = state.r.period;
+  if (problem) return `<p class="note bad"><b>Не могу сложить эти отчёты:</b> ${PROBLEM[problem.kind](problem.a, problem.b)} Ниже показан только самый свежий.</p>`;
+  if (!total) {
+    const days = from ? (Date.parse(to) - Date.parse(from)) / 864e5 + 1 : 0;
+    return `<div class="note">${days && days < 300 ? `<b>Этот отчёт только за ${days === 1 ? 'один день' : 'часть года'}.</b> ` : ''}Чтобы увидеть прибыль за год, скачай отчёт за год. За всё время: скачай отчёт за каждый год и выбери все файлы сразу. <button class="link" id="howall">Как это сделать</button></div>`;
+  }
+  const sofar = Math.abs(total.start) < 1;
+  return `<div class="card"><h2>${sofar ? 'За всё время' : 'За все отчёты вместе'}</h2>
+    <p class="lead">С ${day(total.from)} по ${day(total.to)} вложения ${total.profit >= 0 ? 'заработали' : 'потеряли'} <b>${cur(Math.abs(total.profit))}</b>.</p>
+    <div class="scroll"><table><tr><th>Период</th><th>Было</th><th>Внесено</th><th>Снято</th><th>Результат</th><th>Стало</th></tr>
+    ${years.map(({ r, s }) => `<tr><td>${day(r.period.from)} – ${day(r.period.to)}</td><td>${cur(s.start)}</td><td>${cur(s.put)}</td><td>${cur(s.took)}</td><td>${signed(s.profit)}</td><td>${cur(s.end)}</td></tr>`).join('')}
+    <tr class="sum"><td>Вместе</td><td>${cur(total.start)}</td><td>${cur(total.put)}</td><td>${cur(total.took)}</td><td>${signed(total.profit)}</td><td>${cur(total.end)}</td></tr></table></div>
+    ${total.twr !== null ? `<p class="muted">Доходность за всё это время: ${pct(total.twr, 1)}. Пополнения и снятия на неё не влияют.</p>` : ''}
+    ${sofar ? '' : `<p class="note">В начале первого отчёта на счёте уже было ${cur(total.start)}. Чтобы увидеть всё время, добавь отчёты за более ранние годы.</p>`}
+    <p class="small muted">Всё, что ниже, и другие вкладки: по самому свежему отчёту.</p></div>`;
 }
 
 // ---------- Мои бумаги ----------
@@ -504,7 +535,10 @@ const GUIDE = `
       <tr><td><b>Зафиксировать прибыль в этом году</b></td><td class="l"><b>Custom Date Range</b>: с 1 января по последний доступный день</td></tr>
       <tr><td><b>Посчитать Vorabpauschale</b> (если есть фонды)</td><td class="l"><b>Annual</b> за прошлый год. Открой его первым: сумма запомнится для этого года</td></tr>
       <tr><td><b>Сделать ребалансировку</b></td><td class="l">Любой период, который кончается последним доступным днём. Подойдёт тот же файл</td></tr>
-      <tr><td><b>Увидеть итоги прошлого года</b></td><td class="l"><b>Annual</b> и нужный год</td></tr>
+      <tr><td><b>Прибыль с начала этого года</b></td><td class="l"><b>Custom Date Range</b>: с 1 января по последний доступный день</td></tr>
+      <tr><td><b>Прибыль за последние 12 месяцев</b></td><td class="l"><b>Custom Date Range</b>: последние 365 дней</td></tr>
+      <tr><td><b>Прибыль за прошлый год</b></td><td class="l"><b>Annual</b> и нужный год</td></tr>
+      <tr><td><b>Прибыль за всё время</b></td><td class="l"><b>Annual</b> за каждый год, начиная с открытия счёта, и <b>Custom Date Range</b> с 1 января за этот год. Здесь выбери все файлы сразу</td></tr>
     </table></div>
     <h3>Как скачать</h3>
     <ol>
@@ -515,7 +549,7 @@ const GUIDE = `
       <li>Скачанный CSV не открывай и не сохраняй в Excel: он может поменять цифры. Сразу открывай его здесь.</li>
       <li>Скачай файл и открой его здесь.</li>
     </ol>
-    <p class="small muted">Один отчёт может охватывать не больше 365 дней. За несколько лет скачай несколько файлов и открывай их по одному.</p></div>
+    <p class="small muted">Один отчёт может охватывать не больше 365 дней. За несколько лет скачай несколько файлов и выбери их здесь все вместе (с зажатой клавишей Ctrl или Cmd): страница сложит их.</p></div>
   <div class="card"><h2>Что ещё пригодится для налогов</h2>
     <p>Эти файлы лежат в разделе <b>Tax Documents</b>. Здесь они не разбираются, но могут понадобиться для декларации. Обычно они появляются в феврале и марте следующего года.</p>
     <div class="scroll"><table class="guide"><tr><th>Файл</th><th class="l">Зачем он</th></tr>

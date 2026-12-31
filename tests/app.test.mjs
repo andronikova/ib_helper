@@ -5,7 +5,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { parseCsvStatement } from '../src/parsecsv.js';
 import { readPdf } from '../src/pdf.js';
 import { parseStatement, tail, toNumber } from '../src/parse.js';
-import { summarize, holdings, gainOnSale, rebalance } from '../src/calc.js';
+import { summarize, holdings, gainOnSale, rebalance, joinReports } from '../src/calc.js';
 import { guessClass, taxYear, taxable, room, planSales, taxDue, vorabpauschale } from '../src/germany.js';
 import { newNode, defaultRules, flat, leafShares, unfilled, applyRules, autoAssign, sharesNow } from '../src/rules.js';
 import { exportSettings, importSettings, toFile, fromFile } from '../src/settings.js';
@@ -171,4 +171,19 @@ test('CSV: чужие и испорченные файлы узнаются', ()
   assert.equal(parseCsvStatement(t.replace(/"[^"\n]*"/g, 'x').replace(/,/g, ';')).kind, 'resaved');
   assert.ok(parseCsvStatement(t.replace(/Cost Basis/g, 'Стоимость')).warnings.some((w) => /Open Positions/.test(w)));
   assert.equal(parseCsvStatement(t.replace(/^(Statement|Account Information),/gm, 'S$1,').replace(/^(?!S)/gm, 'Ü')).kind, 'other-language');
+});
+
+test('несколько отчётов складываются, а несовместимые нет', () => {
+  const rep = (from, to, start, end, put, twr = 10, base = 'EUR') => ({ r: { base, period: { from, to }, nav: { twr } }, s: { start, end, put, took: 0, profit: end - start - put } });
+  const a = rep('2024-03-01', '2024-12-31', 0, 1100, 1000), b = rep('2025-01-01', '2025-12-31', 1100, 1500, 200), c = rep('2026-01-02', '2026-12-30', 1500, 1400, 0, -5);
+  const day = rep('2026-12-30', '2026-12-30', 1390, 1400, 0);
+  const j = joinReports([c, day, a, b]);
+  assert.equal(j.years.length, 3); assert.equal(j.main, c); assert.equal(j.problem, null);
+  assert.equal(j.total.profit, 200); assert.equal(j.total.put, 1200); close(j.total.twr, 14.95);
+  close(j.total.start + j.total.put - j.total.took + j.total.profit, j.total.end);
+  assert.equal(joinReports([a, c]).problem.kind, 'gap');
+  assert.equal(joinReports([b, rep('2025-06-01', '2026-05-01', 1300, 1500, 0)]).problem.kind, 'overlap');
+  assert.equal(joinReports([a, rep('2025-01-01', '2025-12-31', 5000, 6000, 0)]).problem.kind, 'differs');
+  assert.equal(joinReports([a, rep('2025-01-01', '2025-12-31', 1100, 1500, 0, 1, 'USD')]).problem.kind, 'currency');
+  assert.equal(joinReports([day]).total, null); assert.equal(joinReports([c, day]).main, c);
 });

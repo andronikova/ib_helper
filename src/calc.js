@@ -94,3 +94,37 @@ export function rebalance(items, { cash, add = 0, buyOnly = false, fractional = 
   for (const x of rows) x.after = total ? ((x.value + x.amount) / total) * 100 : 0;
   return { total, targetSum, cashTarget, cashAfter: after, rows };
 }
+
+const DAY = 864e5;
+/**
+ * Складывает отчёты за соседние периоды в один итог. list: [{ r, s }].
+ * Возвращает { main, years, total, problem }: main — самый свежий отчёт, по нему работают остальные вкладки.
+ */
+export function joinReports(list) {
+  const t = (d) => Date.parse(d), good = list.filter((x) => x.r.period.from && x.s.start !== null && x.s.end !== null);
+  const main = [...list].sort((a, b) => (b.r.period.to || '').localeCompare(a.r.period.to || '') || (a.r.period.from || '').localeCompare(b.r.period.from || ''))[0];
+  const fail = (problem, a, b) => ({ main, years: [], total: null, problem: { kind: problem, a: a?.r.period, b: b?.r.period } });
+  if (list.length < 2) return { main, years: [], total: null, problem: null };
+  if (good.length < list.length) return fail('empty');
+  if (new Set(good.map((x) => x.r.base)).size > 1) return fail('currency');
+  // отчёт, который целиком лежит внутри другого, ничего не добавляет
+  const years = [];
+  for (const x of good.sort((a, b) => t(a.r.period.from) - t(b.r.period.from) || t(b.r.period.to) - t(a.r.period.to))) {
+    const last = years.at(-1);
+    if (last && t(x.r.period.to) <= t(last.r.period.to)) continue;
+    if (last) {
+      const gap = (t(x.r.period.from) - t(last.r.period.to)) / DAY;
+      if (gap < 1) return fail('overlap', last, x);
+      if (gap > 5) return fail('gap', last, x); // выходные и праздники между отчётами допустимы
+      if (Math.abs(x.s.start - last.s.end) > Math.max(1, Math.abs(last.s.end) * 0.005)) return fail('differs', last, x);
+    }
+    years.push(x);
+  }
+  if (years.length < 2) return { main, years: [], total: null, problem: null };
+  const add = (k) => sum(years, (x) => x.s[k]), twr = years.map((x) => x.r.nav.twr);
+  return { main, years, problem: null, total: {
+    from: years[0].r.period.from, to: years.at(-1).r.period.to, start: years[0].s.start, end: years.at(-1).s.end,
+    put: add('put'), took: add('took'), profit: add('profit'),
+    twr: twr.includes(null) ? null : (twr.reduce((a, x) => a * (1 + x / 100), 1) - 1) * 100,
+  } };
+}
