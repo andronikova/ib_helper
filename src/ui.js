@@ -211,14 +211,15 @@ function viewSum(el) {
   const year = r.mtm.filter((x) => x.asset !== 'Forex' && Math.abs(x.total) >= 0.5).sort((a, b) => b.total - a.total);
   const top = year.length > 16 ? [...year.slice(0, 8), ...year.slice(-8)] : year;
   const lost = year.filter((x) => x.total < 0), lostSum = lost.reduce((a, x) => a + x.total, 0);
-  const net = s.put - s.took;
+  const net = s.put - s.took, { from, to } = r.period;
+  const when = !from ? 'За период отчёта' : from === to ? `За ${day(to)}` : `С ${day(from)} по ${day(to)}`;
   el.innerHTML = `
-    <div class="card"><p class="lead">За это время на счёте стало ${diff >= 0 ? 'больше' : 'меньше'} на <b>${cur(Math.abs(diff))}</b>.
+    <div class="card"><p class="lead">${when} на счёте стало ${diff >= 0 ? 'больше' : 'меньше'} на <b>${cur(Math.abs(diff))}</b>.
       ${Math.abs(net) >= 1 ? `Из них ${net > 0 ? `<b>${cur(net)}</b> добавлено тобой (пополнения минус снятия)` : `<b>${cur(-net)}</b> снято тобой (снятия минус пополнения)`}, а сами вложения` : 'Вложения'} ${won ? 'заработали' : 'потеряли'} <b>${cur(Math.abs(s.profit))}</b>.</p></div>
-    <div class="tiles"><div><span>Было</span><b>${cur(s.start)}</b></div><div><span>Внесено</span><b>${cur(s.put)}</b></div><div><span>Снято</span><b>${cur(s.took)}</b></div><div><span>${won ? 'Заработано' : 'Потеряно'}</span><b>${signed(s.profit)}</b></div><div><span>Стало</span><b>${cur(s.end)}</b></div></div>
+    <div class="tiles"><div><span>Было${from ? `<br>на начало ${day(from)}` : ''}</span><b>${cur(s.start)}</b></div><div><span>Внесено</span><b>${cur(s.put)}</b></div><div><span>Снято</span><b>${cur(s.took)}</b></div><div><span>${won ? 'Заработано' : 'Потеряно'}</span><b>${signed(s.profit)}</b></div><div><span>Стало${to ? `<br>на конец ${day(to)}` : ''}</span><b>${cur(s.end)}</b></div></div>
     ${r.nav.twr !== null ? `<p class="muted">Доходность за период: ${pct(r.nav.twr, 2)}. Её посчитал IBKR так, чтобы пополнения и снятия на неё не влияли.</p>` : ''}
     <div class="card"><h2>Из чего сложился результат</h2><div class="scroll"><table>${s.parts.filter((p) => Math.abs(p.value) >= 0.005).map((p) => { const x = partOf(p.label); return `<tr><td>${x ? x[1] : esc(p.label)}<small>${x ? x[2] : 'Так эта строка называется в отчёте.'}</small></td><td>${signed(p.value, base, 2)}</td></tr>`; }).join('')}<tr class="sum"><td>Итого</td><td>${signed(s.profit, base, 2)}</td></tr></table></div></div>
-    ${top.length ? `<div class="card"><h2>Кто заработал, а кто потерял</h2><p class="muted">Результат каждой бумаги за период отчёта, без дивидендов. ${lost.length ? `Бумаг в минусе: ${lost.length}, вместе ${cur(lostSum)}.` : 'Ни одна бумага не ушла в минус.'}${year.length > 16 ? ' Показаны 8 лучших и 8 худших.' : ''}</p>${bars(top.map((x) => ({ name: x.symbol, sub: nameOf(x.symbol), v: x.total, tip: `${nameOf(x.symbol) || x.symbol}: ${signed(x.total, base, 2)} за период` })))}</div>` : ''}`;
+    ${top.length ? `<div class="card"><h2>Кто заработал, а кто потерял</h2><p class="muted">Результат каждой бумаги за эти же даты, а не с момента покупки. Без дивидендов. ${lost.length ? `Бумаг в минусе: ${lost.length}, вместе ${cur(lostSum)}.` : 'Ни одна бумага не ушла в минус.'}${year.length > 16 ? ' Показаны 8 лучших и 8 худших.' : ''}</p>${bars(top.map((x) => ({ name: x.symbol, sub: nameOf(x.symbol), v: x.total, tip: `${nameOf(x.symbol) || x.symbol}: ${signed(x.total, base, 2)} за период` })))}</div>` : ''}`;
 }
 
 // ---------- Мои бумаги ----------
