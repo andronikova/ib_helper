@@ -322,9 +322,9 @@ function demoRules() {
 function viewReb(el) {
   const { s, hs, r } = state;
   const box = state.demo ? (state.box ||= { ...demoRules(), targets: {}, extra: [], reb: {} }) : settings;
-  const version = JSON.stringify(PRESET.rules);
+  const version = JSON.stringify([PRESET.rules, !!PRESET.buyOnly]);
   // новый личный шаблон заменяет правила, сохранённые от прежнего
-  if (!state.demo && PRESET.rules.length && box.preset !== version) { box.preset = version; box.rules = null; box.assign = {}; }
+  if (!state.demo && PRESET.rules.length && box.preset !== version) { box.preset = version; box.rules = null; box.assign = {}; box.reb = { ...box.reb, buyOnly: !!PRESET.buyOnly }; }
   box.rules ||= defaultRules(PRESET.rules); box.assign ||= {}; box.targets ||= {}; box.extra ||= [];
   const o = box.reb = { mode: 'rules', buyOnly: false, frac: false, min: '', ...(box.reb || {}) };
   const { rules, assign, targets } = box, byRules = o.mode === 'rules';
